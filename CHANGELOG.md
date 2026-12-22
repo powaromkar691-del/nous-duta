@@ -2,12 +2,14 @@
 
 All notable project changes are recorded here.
 
-## Unreleased — reliability and production-readiness pass
+## Unreleased — reliability, production-readiness and owner-opt-in replies
 
 ### Security and privacy
 - Restricted the Google OAuth request to the two Gmail scopes the workflow needs.
 - Added explicit, recorded consent before Gmail connection and OpenAI processing.
-- Added consent revocation; future AI analysis and draft approval are blocked after revocation.
+- Added consent revocation; future AI analysis/draft approval are blocked and optional automatic sending is disabled after revocation.
+- Added optional automatic replies, disabled by default, with explicit `ENABLE_AUTO_SEND` confirmation, exact recipient allowlisting, selected personal/work/academic categories, a 95% confidence threshold, a 24-hour message-age window and a configurable rolling daily cap.
+- Added durable send reservations, live Gmail thread revalidation, send audit events, no automatic retry for ambiguous outcomes and owner reconciliation after checking Gmail Sent.
 - Hid mailbox identity from unauthenticated status checks.
 - Enforced same-origin checks for state-changing API requests and disabled API response caching.
 - Preserved existing refresh tokens when Google omits a new refresh token for the same account.
@@ -29,7 +31,7 @@ All notable project changes are recorded here.
 
 ### Operations and delivery
 - Added tracked SQL migrations with a PostgreSQL advisory lock.
-- Added separate liveness/readiness checks, four-migration PostgreSQL CI coverage, operational database indexes, and safe recovery of interrupted runs.
+- Added separate liveness/readiness checks, five-migration PostgreSQL CI coverage, operational database indexes, and safe recovery of interrupted runs.
 - Added snapshot-consistent data export, password-confirmed local deletion, best-effort Google token revocation, and transactional encryption-key rotation.
 - Added HTTPS verification for external Render PostgreSQL TLS and optional privacy-safe operational webhook alerts.
 - Moved migrations to Render's pre-deploy phase; the daily cron no longer runs schema DDL.

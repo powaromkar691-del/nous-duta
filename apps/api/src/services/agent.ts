@@ -7,6 +7,7 @@ import { decrypt, encrypt } from '../security.js';
 import { syncMailbox } from './sync.js';
 import { notifyOps } from '../ops.js';
 import { getAnalysisRetryDelayMs, MAX_ANALYSIS_ATTEMPTS } from '../analysis-retry.js';
+import { tryAutoSendReply } from './auto-send.js';
 
 interface PendingEmail {
   gmail_message_id: string;
@@ -37,8 +38,11 @@ async function analyzePendingEmails(runId: string) {
   );
 
   const limit = pLimit(env.AI_EMAIL_CONCURRENCY);
+  const autoSendLimit = pLimit(1); // Serialize sends so the rolling daily cap cannot be exceeded by concurrent analyses.
   let analyzed = 0;
   let draftCount = 0;
+  let autoSentCount = 0;
+  let autoSendFailures = 0;
 
   const results = await Promise.allSettled(pending.rows.map((email) => limit(async () => {
     const consent = await query("SELECT accepted_at FROM ai_processing_consents WHERE id='primary'");
@@ -98,7 +102,13 @@ async function analyzePendingEmails(runId: string) {
            RETURNING id`,
           [randomUUID(), email.gmail_message_id, email.thread_id, recipient, subject, encrypt(analysis.suggestedReply)]
         );
-        if (inserted.rowCount) draftCount += 1;
+        const createdDraftId = inserted.rows[0]?.id as string | undefined;
+        if (inserted.rowCount && createdDraftId) {
+          draftCount += 1;
+          const sendOutcome = await autoSendLimit(() => tryAutoSendReply(createdDraftId));
+          if (sendOutcome === 'sent') autoSentCount += 1;
+          if (sendOutcome === 'failed') autoSendFailures += 1;
+        }
       }
     }
     analyzed += 1;
@@ -138,7 +148,7 @@ async function analyzePendingEmails(runId: string) {
     // Do not log full rejection objects; provider errors can contain message metadata.
     console.error(`${errors.length} email(s) could not be analysed in run ${runId}; ${deadLettered} moved to the dead-letter queue.`);
   }
-  return { analyzed, draftCount, errors: errors.length, batchSize: pending.rows.length, deadLettered };
+  return { analyzed, draftCount, autoSentCount, autoSendFailures, errors: errors.length, batchSize: pending.rows.length, deadLettered };
 }
 
 export async function runAgent(triggerType: 'scheduled' | 'manual' = 'scheduled') {
@@ -153,6 +163,18 @@ export async function runAgent(triggerType: 'scheduled' | 'manual' = 'scheduled'
   const runId = randomUUID();
   try {
     // The global advisory lock proves no other run currently owns the agent.
+    // A process killed during a Gmail send leaves an ambiguous outcome. Never resend it;
+    // move the stale reservation to reconciliation for owner inspection instead.
+    const staleSends = await query(
+      "UPDATE proposed_drafts SET status='send_failed',updated_at=NOW() WHERE status='sending' AND updated_at < NOW() - INTERVAL '15 minutes' RETURNING id"
+    );
+    if (staleSends.rowCount) {
+      await query(
+        'INSERT INTO audit_logs (action,entity_type,details) VALUES ($1,$2,$3::jsonb)',
+        ['draft.auto_send_stale_requires_reconciliation', 'draft', JSON.stringify({ count: staleSends.rowCount })]
+      );
+    }
+
     // Recover rows left running after a container/process was terminated.
     const recovered = await query(
       `UPDATE agent_runs
@@ -186,7 +208,11 @@ export async function runAgent(triggerType: 'scheduled' | 'manual' = 'scheduled'
 
     const synced = await syncMailbox();
     const analysis = await analyzePendingEmails(runId);
-    const status = analysis.errors > 0 ? 'partial' : 'succeeded';
+    const status = analysis.errors > 0 || analysis.autoSendFailures > 0 ? 'partial' : 'succeeded';
+    const runWarnings = [
+      analysis.errors ? `${analysis.errors} email(s) remain queued for retry.` : '',
+      analysis.autoSendFailures ? `${analysis.autoSendFailures} automatic send(s) require owner reconciliation.` : ''
+    ].filter(Boolean);
 
     await query(
       `UPDATE agent_runs
@@ -198,7 +224,7 @@ export async function runAgent(triggerType: 'scheduled' | 'manual' = 'scheduled'
         synced,
         analysis.analyzed,
         analysis.draftCount,
-        analysis.errors ? `${analysis.errors} email(s) remain queued for retry.` : null,
+        runWarnings.length ? runWarnings.join(' ') : null,
         runId
       ]
     );
@@ -215,7 +241,9 @@ export async function runAgent(triggerType: 'scheduled' | 'manual' = 'scheduled'
           drafts: analysis.draftCount,
           errors: analysis.errors,
           batchSize: analysis.batchSize,
-          deadLettered: analysis.deadLettered
+          deadLettered: analysis.deadLettered,
+          automaticallySent: analysis.autoSentCount,
+          automaticSendReconciliationRequired: analysis.autoSendFailures
         })
       ]
     );
@@ -226,10 +254,12 @@ export async function runAgent(triggerType: 'scheduled' | 'manual' = 'scheduled'
         analyzed: analysis.analyzed,
         errors: analysis.errors,
         batchSize: analysis.batchSize,
-        deadLettered: analysis.deadLettered
+        deadLettered: analysis.deadLettered,
+        automaticallySent: analysis.autoSentCount,
+        automaticSendReconciliationRequired: analysis.autoSendFailures
       });
     }
-    return { status, synced, analyzed: analysis.analyzed, drafts: analysis.draftCount, errors: analysis.errors };
+    return { status, synced, analyzed: analysis.analyzed, drafts: analysis.draftCount, automaticallySent: analysis.autoSentCount, automaticSendFailures: analysis.autoSendFailures, errors: analysis.errors };
   } catch (error) {
     // Provider exceptions can contain message fragments or credential metadata.
     // Persist a safe classification only; the worker log and alert must not include raw payloads.

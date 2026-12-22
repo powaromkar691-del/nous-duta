@@ -8,6 +8,7 @@ import { decrypt, encrypt } from '../security.js';
 import { requireAuth } from '../middleware/auth.js';
 import { runAgent } from '../services/agent.js';
 import { privacyRouter } from './privacy.js';
+import { AUTO_SEND_CATEGORIES, AUTO_SEND_MIN_CONFIDENCE, AUTO_SEND_MAX_AGE_HOURS } from '../auto-send-policy.js';
 
 export const apiRouter = Router();
 apiRouter.use(requireAuth);
@@ -107,7 +108,7 @@ apiRouter.post('/emails/:id/retry-analysis', async (req, res) => {
 
 apiRouter.get('/drafts', async (_req, res) => {
   const result = await query(
-    `SELECT d.id,d.original_message_id,d.thread_id,d.to_email,d.subject,d.status,d.gmail_draft_id,d.created_at,
+    `SELECT d.id,d.original_message_id,d.thread_id,d.to_email,d.subject,d.status,d.gmail_draft_id,d.gmail_sent_message_id,d.sent_at,d.created_at,
        e.from_name,e.from_email,e.received_at,e.subject AS original_subject,d.encrypted_body
      FROM proposed_drafts d JOIN emails e ON e.gmail_message_id=d.original_message_id
      ORDER BY d.created_at DESC LIMIT 100`
@@ -288,6 +289,66 @@ apiRouter.post('/drafts/:id/approve', async (req, res) => {
   }
 });
 
+const reconcileSendSchema = z.object({
+  resolution: z.enum(['sent', 'not_sent']),
+  confirmation: z.literal('I_CHECKED_GMAIL_SENT')
+});
+
+apiRouter.post('/drafts/:id/reconcile-send', async (req, res) => {
+  const parsed = reconcileSendSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Confirm that you checked Gmail Sent and choose whether the message was sent.' });
+    return;
+  }
+  const client = await pool.connect();
+  let lockAcquired = false;
+  try {
+    const lock = await client.query<{ locked: boolean }>('SELECT pg_try_advisory_lock(97203421) AS locked');
+    lockAcquired = Boolean(lock.rows[0]?.locked);
+    if (!lockAcquired) {
+      res.status(409).json({ error: 'The agent or another mailbox operation is running. Retry after it finishes.' });
+      return;
+    }
+    const found = await client.query<{ id: string }>(
+      "SELECT id FROM proposed_drafts WHERE id=$1 AND status='send_failed' FOR UPDATE",
+      [req.params.id]
+    );
+    if (!found.rowCount) {
+      res.status(404).json({ error: 'No automatic-send item needs reconciliation.' });
+      return;
+    }
+    if (parsed.data.resolution === 'sent') {
+      await client.query(
+        "UPDATE proposed_drafts SET status='sent_automatically',sent_at=COALESCE(sent_at,NOW()),updated_at=NOW() WHERE id=$1 AND status='send_failed'",
+        [req.params.id]
+      );
+    } else {
+      await client.query(
+        "UPDATE proposed_drafts SET status='pending',updated_at=NOW() WHERE id=$1 AND status='send_failed'",
+        [req.params.id]
+      );
+    }
+    await client.query(
+      'INSERT INTO audit_logs (action,entity_type,entity_id,details) VALUES ($1,$2,$3,$4::jsonb)',
+      [
+        parsed.data.resolution === 'sent' ? 'draft.auto_send_reconciled_sent' : 'draft.auto_send_reconciled_not_sent',
+        'draft',
+        req.params.id,
+        JSON.stringify({ ownerConfirmedGmailSentCheck: true })
+      ]
+    );
+    res.json({
+      ok: true,
+      message: parsed.data.resolution === 'sent'
+        ? 'Marked as sent after your Gmail Sent verification.'
+        : 'Returned to the review queue. It will not be automatically sent again.'
+    });
+  } finally {
+    if (lockAcquired) await client.query('SELECT pg_advisory_unlock(97203421)').catch(() => undefined);
+    client.release();
+  }
+});
+
 apiRouter.post('/drafts/:id/reject', async (req, res) => {
   const result = await query(
     "UPDATE proposed_drafts SET status='rejected',updated_at=NOW() WHERE id=$1 AND status='pending' RETURNING id",
@@ -306,24 +367,127 @@ apiRouter.get('/runs', async (_req, res) => {
 });
 
 apiRouter.get('/settings', async (_req, res) => {
-  const [connection, consent] = await Promise.all([
+  const [connection, consent, automation, sendCount] = await Promise.all([
     getConnectionSummary(),
     query<{ accepted_at: Date | null; policy_version: string | null }>(
       "SELECT accepted_at,policy_version FROM ai_processing_consents WHERE id='primary'"
+    ),
+    query<{ enabled: boolean; allowed_recipients: string[]; allowed_categories: string[]; daily_limit: number }>(
+      "SELECT enabled,allowed_recipients,allowed_categories,daily_limit FROM sending_automation_settings WHERE id='primary'"
+    ),
+    query<{ count: string }>(
+      "SELECT COUNT(*) AS count FROM proposed_drafts WHERE (status='sent_automatically' AND sent_at >= NOW() - INTERVAL '24 hours') OR (status='send_failed' AND updated_at >= NOW() - INTERVAL '24 hours')"
     )
   ]);
+  const automationSettings = automation.rows[0] ?? { enabled: false, allowed_recipients: [], allowed_categories: ['personal','work','academic'], daily_limit: 5 };
   res.json({
     connection,
     timezone: env.TIMEZONE,
     scheduledTime: '09:00',
     cronUtc: '30 3 * * *',
     scheduleConfigured: env.SCHEDULED_JOB_ENABLED,
-    sendingPolicy: env.SENDING_POLICY,
+    sendingPolicy: automationSettings.enabled ? 'owner_opt_in' : 'review',
+    autoSend: {
+      enabled: automationSettings.enabled,
+      allowedRecipients: automationSettings.allowed_recipients,
+      allowedCategories: automationSettings.allowed_categories,
+      dailyLimit: automationSettings.daily_limit,
+      sentLast24Hours: Number(sendCount.rows[0]?.count ?? 0),
+      minConfidence: AUTO_SEND_MIN_CONFIDENCE,
+      maxSourceAgeHours: AUTO_SEND_MAX_AGE_HOURS
+    },
     initialSyncDays: env.INITIAL_SYNC_DAYS,
     maxAiEmailsPerRun: env.MAX_AI_EMAILS_PER_RUN,
     aiProcessingConsent: Boolean(consent.rows[0]?.accepted_at),
     aiProcessingConsentAt: consent.rows[0]?.accepted_at ?? null,
-    capabilities: { read: true, classify: true, createGmailDraftOnApproval: true, automaticSend: false, mailboxMutation: false, dataExport: true, localDataDeletion: true }
+    capabilities: { read: true, classify: true, createGmailDraftOnApproval: true, automaticSend: automationSettings.enabled, ownerOptInAutomaticSend: true, mailboxMutation: false, dataExport: true, localDataDeletion: true }
+  });
+});
+
+const autoSendSettingsSchema = z.object({
+  enabled: z.boolean(),
+  allowedRecipients: z.array(z.string().max(254)).max(20),
+  allowedCategories: z.array(z.enum(AUTO_SEND_CATEGORIES)).max(AUTO_SEND_CATEGORIES.length),
+  dailyLimit: z.number().int().min(1).max(20),
+  confirmation: z.string().optional()
+});
+
+apiRouter.post('/settings/auto-send', async (req, res) => {
+  const parsed = autoSendSettingsSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Provide up to 20 valid recipients, approved categories, and a daily limit from 1 to 20.' });
+    return;
+  }
+  const values = parsed.data;
+  const normalizedRecipients = values.allowedRecipients.map((address) => address.trim().toLowerCase()).filter(Boolean);
+  const recipients = [...new Set(normalizedRecipients)];
+  const hasDuplicateRecipients = recipients.length !== normalizedRecipients.length;
+  const hasInvalidRecipients = recipients.some((address) => !z.string().email().max(254).safeParse(address).success);
+  if (values.enabled && hasDuplicateRecipients) {
+    res.status(400).json({ error: 'Recipient addresses must be unique.' });
+    return;
+  }
+  if (values.enabled) {
+    if (hasInvalidRecipients) {
+      res.status(400).json({ error: 'Every automatic-reply recipient must be a valid email address.' });
+      return;
+    }
+    if (values.confirmation !== 'ENABLE_AUTO_SEND') {
+      res.status(400).json({ error: 'Type ENABLE_AUTO_SEND to confirm automatic sending.' });
+      return;
+    }
+    const [consent, connection] = await Promise.all([
+      query("SELECT accepted_at FROM ai_processing_consents WHERE id='primary'"),
+      query("SELECT 1 FROM oauth_connections WHERE id='primary'")
+    ]);
+    if (!consent.rows[0]?.accepted_at) {
+      res.status(403).json({ error: 'Accept AI processing consent before enabling automatic replies.' });
+      return;
+    }
+    if (!connection.rowCount) {
+      res.status(409).json({ error: 'Connect Gmail before enabling automatic replies.' });
+      return;
+    }
+    if (!recipients.length) {
+      res.status(400).json({ error: 'Add at least one exact recipient address before enabling automatic replies.' });
+      return;
+    }
+    if (!values.allowedCategories.length) {
+      res.status(400).json({ error: 'Select at least one eligible category before enabling automatic replies.' });
+      return;
+    }
+  }
+
+  await query(
+    `INSERT INTO sending_automation_settings (id,enabled,allowed_recipients,allowed_categories,daily_limit,updated_at)
+     VALUES ('primary',$1,$2::jsonb,$3::jsonb,$4,NOW())
+     ON CONFLICT (id) DO UPDATE SET
+       enabled=EXCLUDED.enabled,
+       allowed_recipients=EXCLUDED.allowed_recipients,
+       allowed_categories=EXCLUDED.allowed_categories,
+       daily_limit=EXCLUDED.daily_limit,
+       updated_at=NOW()`,
+    [values.enabled, JSON.stringify(recipients), JSON.stringify(values.allowedCategories), values.dailyLimit]
+  );
+  await query(
+    'INSERT INTO audit_logs (action,entity_type,details) VALUES ($1,$2,$3::jsonb)',
+    [
+      values.enabled ? 'sending_automation.enabled' : 'sending_automation.disabled',
+      'settings',
+      JSON.stringify({
+        recipientCount: recipients.length,
+        categories: values.allowedCategories,
+        dailyLimit: values.dailyLimit,
+        minConfidence: AUTO_SEND_MIN_CONFIDENCE,
+        maxSourceAgeHours: AUTO_SEND_MAX_AGE_HOURS
+      })
+    ]
+  );
+  res.json({
+    ok: true,
+    message: values.enabled
+      ? 'Automatic replies enabled for the saved allowlist and limits.'
+      : 'Automatic replies disabled. New suggestions will require your review.'
   });
 });
 
@@ -340,12 +504,13 @@ apiRouter.get('/activity', async (_req, res) => {
 });
 
 apiRouter.get('/health-detail', async (_req, res) => {
-  const [connection, latestRun, queue, failedAnalysis, pendingDrafts] = await Promise.all([
+  const [connection, latestRun, queue, failedAnalysis, pendingDrafts, automation] = await Promise.all([
     getConnectionSummary(),
     query('SELECT id,status,started_at,completed_at,error_message FROM agent_runs ORDER BY started_at DESC LIMIT 1'),
     query<{ count: string }>(`SELECT COUNT(*) AS count FROM emails WHERE analyzed_at IS NULL AND analysis_state IN ('pending','retrying') AND (next_analysis_at IS NULL OR next_analysis_at <= NOW())`),
     query<{ count: string }>("SELECT COUNT(*) AS count FROM emails WHERE analysis_state='failed'"),
-    query<{ count: string }>("SELECT COUNT(*) AS count FROM proposed_drafts WHERE status='pending'")
+    query<{ count: string }>("SELECT COUNT(*) AS count FROM proposed_drafts WHERE status='pending'"),
+    query<{ enabled: boolean }>("SELECT enabled FROM sending_automation_settings WHERE id='primary'")
   ]);
   res.json({
     ok: true,
@@ -360,6 +525,6 @@ apiRouter.get('/health-detail', async (_req, res) => {
     scheduleEnabled: env.SCHEDULED_JOB_ENABLED,
     scheduledTime: '09:00',
     timezone: env.TIMEZONE,
-    sendingPolicy: 'review-only'
+    sendingPolicy: automation.rows[0]?.enabled ? 'owner-opt-in' : 'review-only'
   });
 });

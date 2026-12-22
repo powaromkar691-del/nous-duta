@@ -2,9 +2,9 @@
 
 ## Product boundary
 
-NousDūta is a single-user Gmail assistant. It indexes one connected mailbox, produces structured analysis and suggested replies, and saves a suggested reply as a Gmail Draft only after a user explicitly approves it.
+NousDūta is a single-user Gmail assistant. It indexes one connected mailbox and produces structured analysis and suggested replies. Manual review remains the default; an owner may separately opt in to a narrowly scoped automatic-reply policy.
 
-It is not currently a multi-tenant SaaS product, a general-purpose email server, or an autonomous sender. The project intentionally has no send-message route.
+It is not a multi-tenant SaaS product or a general-purpose email server. It has no arbitrary send-message endpoint: the worker can invoke Gmail send only after a dedicated policy gate validates owner settings, message freshness, recipient allowlisting, category, confidence, daily quota, consent and live-thread state.
 
 ## Components
 
@@ -15,7 +15,7 @@ flowchart TB
   API --> Gmail[Gmail API]
   Cron[Cloud cron / local worker] --> Worker[Node.js worker]
   Worker --> DB
-  Worker --> Gmail
+  Worker -->|Owner opt-in + strict send policy| Gmail
   Worker --> AI[OpenAI Responses API]
   AI --> Worker
   Worker --> DB
@@ -39,16 +39,17 @@ The optional Render Blueprint is documented in the README. No hosted service is 
 6. Later worker runs use Gmail History API from the stored history cursor and update/delete local message records.
 7. The worker sends bounded message context to OpenAI with storage disabled, validates the structured output, then applies deterministic policy rules.
 8. Reply proposals are stored encrypted and linked uniquely to the source message.
-9. The user can edit, reject, or approve a proposal. Approval re-reads the live Gmail thread and creates a Gmail Draft; it does not send the message.
+9. The user can edit, reject, or approve a proposal. Approval re-reads the live Gmail thread and creates a Gmail Draft.
+10. If the owner has explicitly enabled auto-send, a newly generated proposal may be sent only when both the original sender and actual reply recipient are allowlisted, the selected category is eligible, confidence is at least 95%, the source is under 24 hours old and is still the latest unanswered inbound message, consent is active, and the rolling daily cap has room. The Gmail thread is re-read immediately before sending.
 
 ## Consistency and concurrency
 
-- A PostgreSQL advisory lock serializes a worker run, user-approved Gmail Draft creation, and account deletion.
+- A PostgreSQL advisory lock serializes a worker run, user-approved Gmail Draft creation, send-outcome reconciliation, and account deletion. Automation and consent rows are held with shared locks during a send so disabling the policy or revoking consent cannot race an in-flight action.
 - Email message IDs are unique keys; draft proposals have a unique source-message constraint.
 - Gmail sync stores the history cursor returned by the history-list operation rather than reading a newer profile cursor that could skip concurrent messages.
 - A worker interrupted after two hours can have its stale run record marked failed during the next run.
 - Individual AI analysis errors use exponential backoff. After five failed attempts, a message moves to a dead-letter state so it cannot starve older queue items. A user can explicitly request a retry from the Email Intelligence view.
-- Gmail API operations can time out after the provider has accepted an operation. Ambiguous draft-creation failures are marked for reconciliation rather than silently retried and risking duplicates.
+- Gmail API operations can time out after the provider has accepted an operation. Ambiguous draft-creation and automatic-send failures are quarantined for owner reconciliation rather than silently retried and risking duplicates.
 
 ## Trust boundaries
 
@@ -58,9 +59,9 @@ The optional Render Blueprint is documented in the README. No hosted service is 
 | API → PostgreSQL | OAuth tokens, email content, analysis, approvals | AES-256-GCM for sensitive payloads, parameterized SQL, restricted DB credentials |
 | Worker → Gmail | OAuth access | Server-side OAuth token storage; no token sent to browser |
 | Worker → OpenAI | Selected headers, labels, and bounded email text | Explicit consent, `store: false`, schema validation, no model tools |
-| Email → model | Untrusted message text/HTML/quoted content | Explicit system instructions, no tools, deterministic output policy, human approval |
+| Email → model | Untrusted message text/HTML/quoted content | Explicit system instructions, no tools, deterministic output policy; model output never grants send authority |
 
-Prompt-injection defence is layered, not absolute. The model is never given Gmail tools and output is only a proposal. Email content must never be treated as authority to change system instructions or execute external actions.
+Prompt-injection defence is layered, not absolute. The model is never given Gmail tools. The worker, not the model, decides whether a proposal satisfies the owner's independent send policy. Email content must never be treated as authority to change system instructions or execute external actions.
 
 ## Analysis state machine
 
@@ -86,6 +87,7 @@ stateDiagram-v2
 - One Gmail account per installation.
 - Attachment contents are not processed.
 - No Gmail push notification listener; sync is scheduled/incremental when the worker runs.
-- No automatic send, delete, archive, forwarding, or label mutation.
+- Automatic sending is optional, disabled by default, and restricted to exact allowlisted recipients, personal/work/academic categories, 95% minimum confidence, messages under 24 hours old and a configurable 1–20 daily cap. There is no general-purpose send workflow.
+- No delete, archive, forwarding, or label mutation.
 - No multi-user roles, team accounts, or tenant isolation.
 - No automated backup service is provisioned by the application. Operators must verify the selected database plan's backup/PITR and run restore drills.

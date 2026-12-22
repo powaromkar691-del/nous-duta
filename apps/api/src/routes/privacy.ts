@@ -54,9 +54,10 @@ privacyRouter.get('/export', async (_req, res) => {
     // while mailbox activity continues during a large export.
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     transactionOpen = true;
-    const [connection, consent] = await Promise.all([
+    const [connection, consent, sendingAutomation] = await Promise.all([
       client.query("SELECT email,last_synced_at,initial_sync_complete,connected_at FROM oauth_connections WHERE id='primary'"),
-      client.query("SELECT accepted_at,policy_version,updated_at FROM ai_processing_consents WHERE id='primary'")
+      client.query("SELECT accepted_at,policy_version,updated_at FROM ai_processing_consents WHERE id='primary'"),
+      client.query("SELECT enabled,allowed_recipients,allowed_categories,daily_limit,updated_at FROM sending_automation_settings WHERE id='primary'")
     ]);
 
     res.status(200);
@@ -71,7 +72,8 @@ privacyRouter.get('/export', async (_req, res) => {
       exportedAt: new Date().toISOString(),
       note: 'OAuth access and refresh tokens, session cookies, and encryption keys are intentionally excluded.',
       connection: connection.rows[0] ?? null,
-      aiProcessingConsent: consent.rows[0] ?? null
+      aiProcessingConsent: consent.rows[0] ?? null,
+      sendingAutomation: sendingAutomation.rows[0] ?? null
     }).slice(0, -1) + ',"emails":');
 
     await writeJsonArray(
@@ -97,7 +99,7 @@ privacyRouter.get('/export', async (_req, res) => {
     await writeJsonArray(
       res,
       async (offset) => (await client.query<Record<string, unknown>>(
-        `SELECT id,original_message_id,thread_id,to_email,subject,status,gmail_draft_id,created_at,updated_at,encrypted_body
+        `SELECT id,original_message_id,thread_id,to_email,subject,status,gmail_draft_id,gmail_sent_message_id,sent_at,created_at,updated_at,encrypted_body
          FROM proposed_drafts ORDER BY created_at,id LIMIT $1 OFFSET $2`,
         [pageSize, offset]
       )).rows,
@@ -188,6 +190,7 @@ privacyRouter.post('/delete', async (req, res) => {
     await client.query('DELETE FROM oauth_connections');
     await client.query('DELETE FROM agent_runs');
     await client.query('DELETE FROM ai_processing_consents');
+    await client.query('DELETE FROM sending_automation_settings');
     const sessions = await client.query<{ exists: boolean }>(
       "SELECT to_regclass('public.user_sessions') IS NOT NULL AS exists"
     );

@@ -72,6 +72,7 @@ authRouter.post('/api/auth/ai-consent', requireAuth, async (req, res) => {
 
 authRouter.post('/api/auth/ai-consent/revoke', requireAuth, async (_req, res) => {
   await query("UPDATE ai_processing_consents SET accepted_at=NULL,updated_at=NOW() WHERE id='primary'");
+  await query("UPDATE sending_automation_settings SET enabled=FALSE,updated_at=NOW() WHERE id='primary'");
   await query(
     'INSERT INTO audit_logs (action,entity_type) VALUES ($1,$2)',
     ['privacy.ai_processing_consent.revoked', 'privacy']

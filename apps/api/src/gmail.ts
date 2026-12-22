@@ -3,7 +3,7 @@ import { env } from './config.js';
 import { query } from './db.js';
 import { decrypt, encrypt } from './security.js';
 
-// Request only the Gmail permissions needed for mailbox reading and the approved-draft workflow.
+// gmail.compose also permits sending. Automatic sends are exposed only through the server-side, owner-opt-in policy gate; no general send API is provided.
 export const GMAIL_SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
   'https://www.googleapis.com/auth/gmail.compose'

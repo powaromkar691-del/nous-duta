@@ -5,8 +5,8 @@ This runbook covers the controls that can be verified from the repository and th
 ## Runtime checks
 
 - `GET /health` is a liveness endpoint. It confirms that the Node process can answer.
-- `GET /ready` is a readiness endpoint. It confirms PostgreSQL is reachable and all required migrations (001–004) have been applied.
-- Authenticated `GET /api/health-detail` reports Gmail connection state, initial-sync completion, most recent agent run, analysis queue depth, pending draft count, scheduler attestation, and review-only policy.
+- `GET /ready` is a readiness endpoint. It confirms PostgreSQL is reachable and all required migrations (001–005) have been applied.
+- Authenticated `GET /api/health-detail` reports Gmail connection state, initial-sync completion, most recent agent run, analysis queue depth, pending draft count, scheduler attestation, automatic-send policy state and queue counts.
 - A failed readiness check should not be worked around by disabling the health check. Inspect the migration or database issue.
 
 ## Daily schedule
@@ -29,8 +29,8 @@ The notification is best-effort and has a five-second timeout. The database run 
 
 In Settings:
 
-- **Export my data** streams a JSON export containing mailbox metadata, decrypted stored message content and analysis, proposed drafts, execution history, consent metadata, and audit records. OAuth tokens, session cookies, and encryption keys are excluded.
-- **Delete all NousDūta data** requires the workspace password and exact phrase `DELETE_MY_DATA`. It attempts Google OAuth token revocation, deletes local mailbox data, draft proposals, OAuth tokens, run history, consent records, and sessions, then retains one minimal deletion audit event.
+- **Export my data** streams a JSON export containing mailbox metadata, decrypted stored message content and analysis, proposed drafts, automatic-send settings and sent-message metadata, execution history, consent metadata, and audit records. OAuth tokens, session cookies, and encryption keys are excluded.
+- **Delete all NousDūta data** requires the workspace password and exact phrase `DELETE_MY_DATA`. It attempts Google OAuth token revocation, deletes local mailbox data, draft proposals, OAuth tokens, run history, consent records, automatic-send settings, and sessions, then retains one minimal deletion audit event.
 
 Deletion does not remove messages or Gmail drafts from the user's Google account. If Google revocation cannot be confirmed, the user must revoke access in Google Account security settings. Data already copied to provider monitoring systems or external database backups follows those providers' own lifecycle and retention policies.
 
@@ -90,12 +90,13 @@ After successful rotation, update `TOKEN_ENCRYPTION_KEY` to the new value on eve
 
 ## Incident response
 
-- **Unexpected AI output:** revoke AI-processing consent from Settings. This blocks future AI processing and draft approval.
+- **Unexpected AI output or undesired automatic replies:** disable automatic replies in Settings immediately. For a full stop, revoke AI-processing consent; this also disables automatic sending and blocks future AI processing/draft approval.
 - **Suspected Google token compromise:** use the local data deletion action or revoke the app in Google Account security settings; inspect OAuth connection and audit records.
 - **Unexpected draft:** reject it in the dashboard and inspect the source email/thread before reconnecting.
+- **Ambiguous automatic-send outcome:** open Draft approvals, inspect Gmail Sent for the exact recipient/subject/thread, then use the matching reconciliation action. Never choose “not sent” without checking; the application deliberately does not retry ambiguous sends.
 - **Repeated run failures:** inspect the run ID and safe error class in the dashboard, check database readiness, Google OAuth token validity, Gmail quota, OpenAI API availability, and the optional operations webhook.
 - **Lost encryption key:** restore the matching key from the approved secrets recovery procedure. There is no cryptographic way to recover encrypted values without the original key or a verified backup with its matching key.
 
 ## Release acceptance
 
-A production release requires successful repository CI plus real integration evidence for OAuth refresh across restarts, Gmail pagination/history/deletions, OpenAI structured-output and refusal behaviour, draft approval against live Gmail threads, scheduled cron execution, database backup/restore, and deletion/revocation. Automatic sending remains out of scope.
+A production release requires successful repository CI plus real integration evidence for OAuth refresh across restarts, Gmail pagination/history/deletions, OpenAI structured-output and refusal behaviour, draft approval against live Gmail threads, owner-opt-in automatic sending to a dedicated test mailbox (including cap, recipient, category, confidence, freshness, consent and stale-thread rejections), ambiguous-send reconciliation, scheduled cron execution, database backup/restore, and deletion/revocation. Keep automatic sending disabled until those live checks pass.

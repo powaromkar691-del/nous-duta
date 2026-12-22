@@ -9,14 +9,16 @@ This record deliberately separates source-code controls from live-service eviden
 - [x] API and frontend TypeScript checks, unit tests, and production builds.
 - [x] PostgreSQL migration integration test against a disposable PostgreSQL service.
 - [x] CodeQL static analysis and Dependabot update workflows.
-- [x] Separate liveness (`/health`) and readiness (`/ready`) endpoints; readiness checks all four migrations.
+- [x] Separate liveness (`/health`) and readiness (`/ready`) endpoints; readiness checks all five migrations.
 - [x] PostgreSQL operational indexes for pending analysis, Gmail labels, runs, drafts, and audit history.
 - [x] Per-message exponential AI retry schedule, five-attempt dead-letter isolation, and explicit user-triggered retry.
-- [x] PostgreSQL integration migration coverage includes analysis retry/dead-letter fields.
+- [x] PostgreSQL integration migration coverage includes analysis retry/dead-letter fields and optional auto-send settings/send tracking.
 - [x] Stale worker-run recovery and oldest-first queued-email processing to prevent backlog starvation.
 - [x] Advisory-lock coordination across worker execution, Gmail Draft creation, and local data deletion.
 - [x] Live Gmail thread freshness check immediately before creating an approved draft.
-- [x] Review-only safety boundary: the application creates Gmail Drafts after approval and does not send messages.
+- [x] Owner-opt-in automatic reply control, disabled by default, with exact recipient allowlist, personal/work/academic categories, 95% model-confidence threshold, 24-hour source-age window and configurable rolling daily cap.
+- [x] Live Gmail thread freshness check immediately before an owner-authorized send.
+- [x] Serialized send evaluation, durable ambiguous-send quarantine, owner reconciliation and no automatic retry after a potentially accepted send.
 - [x] Global API, login, manual-run, and destructive-action rate limits.
 - [x] User-triggered, snapshot-consistent JSON data export.
 - [x] Password-confirmed local data deletion, Google token revocation attempt, session clearing, and minimal deletion audit.
@@ -39,7 +41,8 @@ These cannot be marked complete from repository inspection or CI alone.
 ### Integrations and correctness
 - [ ] Run end-to-end tests against a dedicated Gmail test mailbox.
 - [ ] Verify full-sync pagination, 90-day boundary, Spam/Trash scope, history cursor expiry, message deletions and idempotent recovery against Gmail.
-- [ ] Verify Gmail Draft creation, stale-thread detection, concurrent approval and no-send behaviour on a real mailbox.
+- [ ] Verify Gmail Draft creation, stale-thread detection, owner-opt-in send restrictions, exact recipient allowlisting, category/confidence/freshness checks, daily cap, consent revocation and concurrent sends against a dedicated test mailbox.
+- [ ] Verify an ambiguous Gmail send timeout is never retried and can be reconciled correctly after checking Gmail Sent.
 - [ ] Verify OpenAI structured output, refusal handling, model availability, token/cost limits, retry and timeout behaviour using the configured API key.
 - [ ] Measure Gmail quota handling and transient-provider retry behaviour under realistic load.
 
@@ -61,4 +64,4 @@ These cannot be marked complete from repository inspection or CI alone.
 
 ## Release policy
 
-Do not describe the deployed service as production-ready until the applicable external acceptance gates above have evidence. Automatic sending remains out of scope. Any future send capability requires a separate threat model, explicit opt-in, recipient/content validation, strict rate limits, auditability, and an emergency kill switch.
+Do not describe the deployed service as production-ready until the applicable external acceptance gates above have evidence. Automatic sending is implemented only as a disabled-by-default, owner-opt-in feature. Do not enable it on a production mailbox until the automatic-send external acceptance gates above have passed. Keep the ability to disable it immediately, and retain the exact recipient allowlist, category restrictions, confidence threshold, age limit, daily cap, audit trail and no-blind-retry reconciliation.
