@@ -290,7 +290,8 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .consent-icon { width: 43px; height: 43px; display: grid; place-items: center; margin-bottom: 20px; border-radius: 13px; color: #b9acff; background: rgba(158,139,255,.14); }
 .consent-modal h2 { margin: 11px 0 13px; color: #f1f4fc; font-size: 22px; line-height: 1.25; letter-spacing: -.7px; }
 .consent-modal p { margin: 9px 0; color: #a0aec3; font-size: 10px; line-height: 1.75; }
-.consent-modal > a { display: inline-flex; margin-top: 5px; color: #b5a8ff; font-size: 10px; text-decoration: underline; text-underline-offset: 3px; }
+.consent-links { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 8px; }
+.consent-links a { display: inline-flex; color: #b5a8ff; font-size: 10px; text-decoration: underline; text-underline-offset: 3px; }
 .consent-check { display: flex; align-items: flex-start; gap: 10px; margin-top: 22px; padding: 13px; border: 1px solid rgba(157,178,215,.16); border-radius: 10px; background: rgba(8,13,23,.52); color: #c5d0e1; font-size: 10px; line-height: 1.55; cursor: pointer; }
 .consent-check input { flex: 0 0 auto; width: 15px; height: 15px; margin: 1px 0 0; accent-color: #9f8dff; }
 .consent-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }

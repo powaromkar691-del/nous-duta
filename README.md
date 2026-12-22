@@ -240,7 +240,7 @@ Before connecting a real mailbox, verify the OAuth publishing status and callbac
 
 ## Security & privacy
 
-Security notes and data-flow details are documented in [`docs/SECURITY.md`](docs/SECURITY.md).
+Security notes and data-flow details are documented in [`docs/SECURITY.md`](docs/SECURITY.md). The deployed application also serves a public [privacy notice](/privacy.html) describing Gmail access, OpenAI processing, storage, consent, and retention.
 
 - OAuth tokens, message content and analysis are encrypted before they are stored in PostgreSQL.
 - The browser does not receive OAuth refresh tokens, Google client secrets, database credentials or the OpenAI API key.

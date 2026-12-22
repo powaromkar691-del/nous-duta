@@ -331,7 +331,10 @@ function GmailConsentModal({ checked, busy, onCheckedChange, onCancel, onConfirm
       <p>To classify messages, summarise conversations and prepare reply suggestions, NousDūta sends email text and selected headers from your mailbox to the OpenAI API.</p>
       <p>OpenAI says API data is not used to train its models by default. Standard abuse-monitoring retention may still apply (typically up to 30 days). The app stores mailbox content and OAuth tokens encrypted in your PostgreSQL database.</p>
       <p>NousDūta does not send replies automatically. Approved suggestions are saved to Gmail Drafts for you to review and send yourself.</p>
-      <a href="https://platform.openai.com/docs/guides/your-data" target="_blank" rel="noreferrer">Review OpenAI API data controls</a>
+      <div className="consent-links">
+        <a href="/privacy.html" target="_blank" rel="noreferrer">Read the NousDūta privacy notice</a>
+        <a href="https://platform.openai.com/docs/guides/your-data" target="_blank" rel="noreferrer">Review OpenAI API data controls</a>
+      </div>
       <label className="consent-check">
         <input type="checkbox" checked={checked} onChange={(event) => onCheckedChange(event.target.checked)} />
         <span>I understand that my email content and selected headers will be processed by OpenAI for this service.</span>
