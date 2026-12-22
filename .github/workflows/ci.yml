@@ -32,6 +32,8 @@ jobs:
           else
             npm install --include=dev
           fi
+      - name: Apply compatible dependency security fixes
+        run: npm audit fix --include=dev || true
       - name: Commit npm lockfile if it is not tracked yet
         if: github.event_name == 'push'
         run: |
@@ -47,10 +49,12 @@ jobs:
           npm audit --json > npm-audit.json || true
           node --input-type=commonjs -e "
             const report = require('./npm-audit.json');
-            console.log('Dependency audit summary:', JSON.stringify(report.metadata?.vulnerabilities ?? {}, null, 2));
+            const summary = report.metadata?.vulnerabilities ?? {};
+            console.log('Dependency audit summary:', JSON.stringify(summary, null, 2));
             for (const [name, item] of Object.entries(report.vulnerabilities ?? {})) {
               console.log([name, 'severity=' + item.severity, 'direct=' + item.isDirect, 'fix=' + JSON.stringify(item.fixAvailable)].join(' | '));
             }
+            if ((summary.high ?? 0) > 0 || (summary.critical ?? 0) > 0) process.exit(1);
           "
       - name: Upload dependency audit report
         if: always() && hashFiles('npm-audit.json') != ''
