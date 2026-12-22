@@ -21,7 +21,7 @@ The dashboard uses a server-side session cookie named `nousduta.sid`. Login and 
 | POST | `/api/auth/login` | No | Validate workspace password and create a fresh session |
 | POST | `/api/auth/logout` | Yes | Destroy the current session |
 | POST | `/api/auth/ai-consent` | Yes | Record explicit AI processing consent |
-| POST | `/api/auth/ai-consent/revoke` | Yes | Block future AI processing and draft approval |
+| POST | `/api/auth/ai-consent/revoke` | Yes | Block future AI processing/draft approval and disable automatic sending |
 | GET | `/auth/google` | Yes | Begin Google OAuth after consent |
 | GET | `/auth/google/callback` | Yes | Validate OAuth state and persist encrypted credentials |
 
@@ -39,9 +39,17 @@ The dashboard uses a server-side session cookie named `nousduta.sid`. Login and 
 | POST | `/api/drafts/:id/reject` | Reject a pending suggestion |
 | GET | `/api/runs` | List recent agent runs |
 | GET | `/api/activity` | List recent audit events |
-| GET | `/api/settings` | Current connection, consent, schedule attestation and capabilities |
+| GET | `/api/settings` | Current connection, consent, schedule attestation, automatic-send policy and capabilities |
+| POST | `/api/settings/auto-send` | Save owner opt-in, exact recipient allowlist, eligible categories and rolling daily cap |
+| POST | `/api/drafts/:id/reconcile-send` | Reconcile an ambiguous send only after checking Gmail Sent; requires explicit owner confirmation |
 | GET | `/api/health-detail` | Authenticated operational status and queue counts |
 | POST | `/api/agent/run-now` | Start a bounded manual agent run |
+
+## Automatic sending
+
+Automatic sending is disabled by default. Enabling requires active AI consent, a connected Gmail account, at least one exact recipient address, selected categories, a daily cap from 1 to 20, and the literal confirmation `ENABLE_AUTO_SEND`. The worker imposes a non-configurable 95% confidence threshold and 24-hour source-message age limit, verifies the latest unanswered inbound message both in PostgreSQL and the live Gmail thread, and records each send in the audit log. Only personal, work and academic categories can be selected. Other proposals remain pending for review.
+
+A `send_failed` item means the Gmail send outcome may be ambiguous. The owner must inspect Gmail Sent, then call `/api/drafts/:id/reconcile-send` with either `resolution: 'sent'` or `resolution: 'not_sent'` and `confirmation: 'I_CHECKED_GMAIL_SENT'`. This endpoint never retries the send. A confirmed not-sent item returns to the normal draft-review queue.
 
 ## Privacy controls
 
