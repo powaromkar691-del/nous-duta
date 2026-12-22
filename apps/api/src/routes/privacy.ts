@@ -65,12 +65,8 @@ privacyRouter.get('/export', async (_req, res) => {
       exportedAt: new Date().toISOString(),
       note: 'OAuth access and refresh tokens, session cookies, and encryption keys are intentionally excluded.',
       connection: connection.rows[0] ?? null,
-      aiProcessingConsent: consent.rows[0] ?? null,
-      emails: null,
-      drafts: null,
-      agentRuns: null,
-      auditLogs: null
-    }).replace(/,"emails":null,"drafts":null,"agentRuns":null,"auditLogs":null}$/, ',"emails":'));
+      aiProcessingConsent: consent.rows[0] ?? null
+    }).slice(0, -1) + ',"emails":');
 
     await writeJsonArray(
       res,
