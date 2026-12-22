@@ -6,6 +6,7 @@ import { pool, query } from '../db.js';
 import { decrypt, encrypt } from '../security.js';
 import { syncMailbox } from './sync.js';
 import { notifyOps } from '../ops.js';
+import { getAnalysisRetryDelayMs, MAX_ANALYSIS_ATTEMPTS } from '../analysis-retry.js';
 
 interface PendingEmail {
   gmail_message_id: string;
@@ -27,6 +28,8 @@ async function analyzePendingEmails(runId: string) {
     `SELECT gmail_message_id,thread_id,from_name,from_email,reply_to_email,to_email,subject,received_at,label_ids,is_inbound,is_bounce,encrypted_content
      FROM emails
      WHERE analyzed_at IS NULL
+       AND analysis_state IN ('pending','retrying')
+       AND (next_analysis_at IS NULL OR next_analysis_at <= NOW())
        AND NOT (label_ids ?| ARRAY['SPAM','TRASH','DRAFT'])
      ORDER BY received_at ASC NULLS LAST
      LIMIT $1`,
@@ -70,7 +73,8 @@ async function analyzePendingEmails(runId: string) {
     }
 
     await query(
-      `UPDATE emails SET category=$1,priority=$2,requires_reply=$3,encrypted_analysis=$4,analyzed_at=NOW(),updated_at=NOW()
+      `UPDATE emails SET category=$1,priority=$2,requires_reply=$3,encrypted_analysis=$4,analyzed_at=NOW(),
+         analysis_state='completed',next_analysis_at=NULL,last_analysis_error=NULL,updated_at=NOW()
        WHERE gmail_message_id=$5`,
       [analysis.category, analysis.priority, analysis.requiresReply, encrypt(JSON.stringify(analysis)), email.gmail_message_id]
     );
@@ -100,12 +104,41 @@ async function analyzePendingEmails(runId: string) {
     analyzed += 1;
   })));
 
+  let deadLettered = 0;
   const errors = results.filter((result) => result.status === 'rejected');
+  for (let index = 0; index < results.length; index += 1) {
+    const result = results[index];
+    if (result?.status !== 'rejected') continue;
+    const email = pending.rows[index];
+    if (!email) continue;
+
+    // Persist a bounded retry schedule per message. A permanently failing
+    // message is moved to a dead-letter state so it cannot starve the queue.
+    const attemptResult = await query<{ analysis_attempts: number }>(
+      'UPDATE emails SET analysis_attempts=analysis_attempts+1 WHERE gmail_message_id=$1 RETURNING analysis_attempts',
+      [email.gmail_message_id]
+    );
+    const attempt = Number(attemptResult.rows[0]?.analysis_attempts ?? MAX_ANALYSIS_ATTEMPTS);
+    const delayMs = getAnalysisRetryDelayMs(attempt);
+    const state = delayMs === null ? 'failed' : 'retrying';
+    const errorType = result.reason instanceof Error ? result.reason.name : 'UnknownError';
+    await query(
+      `UPDATE emails
+       SET analysis_state=$2,
+           next_analysis_at=$3,
+           last_analysis_error=$4,
+           updated_at=NOW()
+       WHERE gmail_message_id=$1`,
+      [email.gmail_message_id, state, delayMs === null ? null : new Date(Date.now() + delayMs), errorType]
+    );
+    if (state === 'failed') deadLettered += 1;
+  }
+
   if (errors.length) {
     // Do not log full rejection objects; provider errors can contain message metadata.
-    console.error(`${errors.length} email(s) could not be analysed in run ${runId}. They will remain queued for a later run.`);
+    console.error(`${errors.length} email(s) could not be analysed in run ${runId}; ${deadLettered} moved to the dead-letter queue.`);
   }
-  return { analyzed, draftCount, errors: errors.length, queued: pending.rows.length };
+  return { analyzed, draftCount, errors: errors.length, queued: pending.rows.length, deadLettered };
 }
 
 export async function runAgent(triggerType: 'scheduled' | 'manual' = 'scheduled') {
