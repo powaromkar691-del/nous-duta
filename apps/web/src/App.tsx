@@ -71,6 +71,9 @@ export default function App() {
   const [search, setSearch] = useState('');
   const [showConsent, setShowConsent] = useState(false);
   const [consentChecked, setConsentChecked] = useState(false);
+  const [showDeleteData, setShowDeleteData] = useState(false);
+  const [deleteConfirmation, setDeleteConfirmation] = useState('');
+  const [deletePassword, setDeletePassword] = useState('');
 
   const loadWorkspace = useCallback(async () => {
     const [summary, emailRows, draftRows, runRows, activityRows, settingsRow] = await Promise.all([
@@ -140,21 +143,31 @@ export default function App() {
     finally { setBusy(false); }
   }
 
-  async function deletePersonalData() {
-    if (!window.confirm('This permanently deletes mailbox data stored in NousDūta, local draft suggestions, OAuth tokens, run history and sessions. It does not delete messages or drafts inside Gmail. Continue?')) return;
-    const confirmation = window.prompt('Type DELETE_MY_DATA exactly to continue:') || '';
-    if (confirmation !== 'DELETE_MY_DATA') {
-      notify('Data deletion cancelled. The confirmation phrase did not match.');
-      return;
-    }
-    const password = window.prompt('Re-enter your NousDūta workspace password:') || '';
-    if (!password) return;
+  function openDeleteData() {
+    setDeleteConfirmation('');
+    setDeletePassword('');
+    setError('');
+    setShowDeleteData(true);
+  }
+
+  function closeDeleteData() {
+    if (busy) return;
+    setShowDeleteData(false);
+    setDeleteConfirmation('');
+    setDeletePassword('');
+  }
+
+  async function confirmDeleteData() {
+    if (deleteConfirmation !== 'DELETE_MY_DATA' || !deletePassword) return;
     setBusy(true); setError('');
     try {
       const result = await api<{ message: string; googleTokenRevocationConfirmed: boolean | null }>('/api/privacy/delete', {
         method: 'POST',
-        body: JSON.stringify({ confirmation, password })
+        body: JSON.stringify({ confirmation: deleteConfirmation, password: deletePassword })
       });
+      setShowDeleteData(false);
+      setDeletePassword('');
+      setDeleteConfirmation('');
       setAuthenticated(false);
       setGmail(null);
       setDashboard(null);
@@ -250,10 +263,20 @@ export default function App() {
       {view === 'emails' && <EmailsView emails={filteredEmails} search={search} setSearch={setSearch} />}
       {view === 'drafts' && <DraftsView drafts={drafts} onApprove={approveDraft} onReject={rejectDraft} onSave={saveDraft} busy={busy} />}
       {view === 'activity' && <ActivityView runs={runs} activity={activity} />}
-      {view === 'settings' && <SettingsView settings={settings} onConnect={openGmailConsent} onRevokeConsent={revokeAiConsent} onExportData={exportPersonalData} onDeleteData={deletePersonalData} onRun={runNow} onRefresh={refresh} busy={busy} />}
+      {view === 'settings' && <SettingsView settings={settings} onConnect={openGmailConsent} onRevokeConsent={revokeAiConsent} onExportData={exportPersonalData} onDeleteData={openDeleteData} onRun={runNow} onRefresh={refresh} busy={busy} />}
 
       <footer className="footer"><span>NousDūta · Private email intelligence</span><span><ShieldCheck size={13} /> Review-first mode is active</span></footer>
       {showConsent && <GmailConsentModal checked={consentChecked} busy={busy} onCheckedChange={setConsentChecked} onCancel={() => setShowConsent(false)} onConfirm={confirmGmailConsent} />}
+      {showDeleteData && <DeleteDataModal
+        confirmation={deleteConfirmation}
+        password={deletePassword}
+        busy={busy}
+        error={error}
+        onConfirmationChange={setDeleteConfirmation}
+        onPasswordChange={setDeletePassword}
+        onCancel={closeDeleteData}
+        onConfirm={confirmDeleteData}
+      />}
     </main>
   </div>;
 }
@@ -403,6 +426,52 @@ function GmailConsentModal({ checked, busy, onCheckedChange, onCancel, onConfirm
       <div className="consent-buttons">
         <Button variant="secondary" onClick={onCancel} disabled={busy}>Cancel</Button>
         <Button onClick={onConfirm} disabled={!checked || busy}>{busy ? <LoaderCircle size={15} className="spin" /> : 'Accept and continue'} <ArrowUpRight size={15} /></Button>
+      </div>
+    </section>
+  </div>;
+}
+
+
+function DeleteDataModal({ confirmation, password, busy, error, onConfirmationChange, onPasswordChange, onCancel, onConfirm }: {
+  confirmation: string;
+  password: string;
+  busy: boolean;
+  error: string;
+  onConfirmationChange: (value: string) => void;
+  onPasswordChange: (value: string) => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const canDelete = confirmation === 'DELETE_MY_DATA' && password.length > 0 && !busy;
+  return <div className="consent-backdrop" role="presentation">
+    <section className="consent-modal" role="dialog" aria-modal="true" aria-labelledby="delete-data-title">
+      <div className="consent-icon"><Trash2 size={23} /></div>
+      <div className="eyebrow">PERMANENT ACCOUNT DATA REMOVAL</div>
+      <h2 id="delete-data-title">Delete the data NousDūta stores.</h2>
+      <p>This removes locally stored mailbox content, AI analysis, suggested drafts, OAuth credentials, execution history, consent records and active sessions. NousDūta will attempt to revoke Google access.</p>
+      <p><strong>This does not delete messages or existing drafts inside Gmail.</strong> If Google cannot confirm token revocation, you will need to revoke access in your Google Account settings.</p>
+      <label htmlFor="delete-confirmation">Type <code>DELETE_MY_DATA</code> to confirm</label>
+      <input
+        id="delete-confirmation"
+        value={confirmation}
+        onChange={(event) => onConfirmationChange(event.target.value)}
+        autoComplete="off"
+        spellCheck={false}
+        placeholder="DELETE_MY_DATA"
+      />
+      <label htmlFor="delete-password">Workspace password</label>
+      <input
+        id="delete-password"
+        type="password"
+        value={password}
+        onChange={(event) => onPasswordChange(event.target.value)}
+        autoComplete="current-password"
+        placeholder="Re-enter your workspace password"
+      />
+      {error && <div className="login-error"><AlertTriangle size={15} />{error}</div>}
+      <div className="consent-buttons">
+        <Button variant="secondary" onClick={onCancel} disabled={busy}>Cancel</Button>
+        <Button variant="danger" onClick={onConfirm} disabled={!canDelete}>{busy ? <LoaderCircle size={15} className="spin" /> : 'Permanently delete data'} <Trash2 size={15} /></Button>
       </div>
     </section>
   </div>;
