@@ -376,7 +376,7 @@ apiRouter.get('/settings', async (_req, res) => {
       "SELECT enabled,allowed_recipients,allowed_categories,daily_limit FROM sending_automation_settings WHERE id='primary'"
     ),
     query<{ count: string }>(
-      "SELECT COUNT(*) AS count FROM proposed_drafts WHERE status='sent_automatically' AND sent_at >= NOW() - INTERVAL '24 hours'"
+      "SELECT COUNT(*) AS count FROM proposed_drafts WHERE (status='sent_automatically' AND sent_at >= NOW() - INTERVAL '24 hours') OR (status='send_failed' AND updated_at >= NOW() - INTERVAL '24 hours')"
     )
   ]);
   const automationSettings = automation.rows[0] ?? { enabled: false, allowed_recipients: [], allowed_categories: ['personal','work','academic'], daily_limit: 5 };
