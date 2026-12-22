@@ -19,8 +19,8 @@ export const pool = new Pool({
   max: 10,
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 10_000,
-  ssl: databaseConfig.NODE_ENV === 'production' && databaseConfig.DATABASE_URL.includes('render.com')
-    ? { rejectUnauthorized: false }
+  ssl: databaseConfig.DATABASE_URL.includes('render.com')
+    ? { rejectUnauthorized: true }
     : undefined,
   application_name: 'nousduta'
 });
