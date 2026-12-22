@@ -177,18 +177,11 @@ privacyRouter.post('/delete', async (req, res) => {
     const stored = await client.query<{ encrypted_tokens: string }>(
       "SELECT encrypted_tokens FROM oauth_connections WHERE id='primary'"
     );
-    if (stored.rows[0]?.encrypted_tokens) {
-      try {
-        const credentials = JSON.parse(decrypt(stored.rows[0].encrypted_tokens));
-        const oauth = new google.auth.OAuth2(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET, env.GOOGLE_REDIRECT_URI);
-        oauth.setCredentials(credentials);
-        await oauth.revokeCredentials();
-        googleRevoked = true;
-      } catch {
-        googleRevoked = false;
-        console.warn('Google token revocation could not be confirmed; local deletion will continue.');
-      }
-    }
+    // Keep the token only in process memory until local deletion commits. This
+    // makes local erasure independent of Google network availability.
+    const tokenCredentials = stored.rows[0]?.encrypted_tokens
+      ? JSON.parse(decrypt(stored.rows[0].encrypted_tokens))
+      : null;
 
     await client.query('BEGIN');
     await client.query('DELETE FROM emails');
@@ -200,12 +193,33 @@ privacyRouter.post('/delete', async (req, res) => {
     );
     if (sessions.rows[0]?.exists) await client.query('DELETE FROM user_sessions');
     await client.query('DELETE FROM audit_logs');
-    await client.query(
+    const deletionAudit = await client.query<{ id: string }>(
       `INSERT INTO audit_logs (action,entity_type,details)
-       VALUES ('privacy.local_data_deleted','privacy',$1::jsonb)`,
-      [JSON.stringify({ googleTokenRevocationConfirmed: googleRevoked, localMailboxDataDeleted: true })]
+       VALUES ('privacy.local_data_deleted','privacy',$1::jsonb)
+       RETURNING id`,
+      [JSON.stringify({ googleTokenRevocationConfirmed: null, googleTokenRevocationAttempted: Boolean(tokenCredentials), localMailboxDataDeleted: true })]
     );
     await client.query('COMMIT');
+
+    // Google token revocation is external and cannot participate in the
+    // PostgreSQL transaction. Complete local deletion first, then attempt it.
+    if (tokenCredentials) {
+      try {
+        const oauth = new google.auth.OAuth2(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET, env.GOOGLE_REDIRECT_URI);
+        oauth.setCredentials(tokenCredentials);
+        await oauth.revokeCredentials();
+        googleRevoked = true;
+      } catch {
+        googleRevoked = false;
+        console.warn('Google token revocation could not be confirmed after local deletion.');
+      }
+      await client.query(
+        `UPDATE audit_logs
+         SET details=jsonb_set(details,'{googleTokenRevocationConfirmed}',to_jsonb($1::boolean),true)
+         WHERE id=$2`,
+        [googleRevoked, deletionAudit.rows[0]?.id]
+      );
+    }
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
     console.error('Local data deletion failed:', error instanceof Error ? error.name : 'UnknownError');
