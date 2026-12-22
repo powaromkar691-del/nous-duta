@@ -8,6 +8,7 @@ import { syncMailbox } from './sync.js';
 import { notifyOps } from '../ops.js';
 import { getAnalysisRetryDelayMs, MAX_ANALYSIS_ATTEMPTS } from '../analysis-retry.js';
 import { tryAutoSendReply } from './auto-send.js';
+import { runWithActiveAiConsent } from '../ai-consent.js';
 
 interface PendingEmail {
   gmail_message_id: string;
@@ -45,13 +46,11 @@ async function analyzePendingEmails(runId: string) {
   let autoSendFailures = 0;
 
   const results = await Promise.allSettled(pending.rows.map((email) => limit(async () => {
-    const consent = await query("SELECT accepted_at FROM ai_processing_consents WHERE id='primary'");
-    if (!consent.rows[0]?.accepted_at) throw new Error('AI processing consent was revoked during this run.');
     const content = email.encrypted_content
       ? JSON.parse(decrypt(email.encrypted_content)) as { body: string; snippet: string }
       : { body: '', snippet: '' };
     const labels = Array.isArray(email.label_ids) ? email.label_ids : [];
-    const analysis = await analyzeEmail({
+    const analysis = await runWithActiveAiConsent(() => analyzeEmail({
       from: [email.from_name, email.from_email].filter(Boolean).join(' '),
       to: email.to_email ?? '',
       subject: email.subject,
@@ -60,7 +59,7 @@ async function analyzePendingEmails(runId: string) {
       body: content.body || content.snippet,
       isInbound: email.is_inbound,
       isBounce: email.is_bounce
-    });
+    }));
 
     const excluded = labels.some((label) => ['SPAM', 'TRASH', 'CATEGORY_PROMOTIONS', 'DRAFT'].includes(label));
     const latestInThread = await query<{ gmail_message_id: string; is_inbound: boolean }>(
