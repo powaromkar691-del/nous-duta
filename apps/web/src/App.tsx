@@ -474,7 +474,7 @@ function SettingsView({ settings, onConnect, onRevokeConsent, onExportData, onDe
       <div className="setting-title"><h3>Optional automatic replies</h3><Badge tone={autoSend?.enabled ? 'green' : 'orange'}>{autoSend?.enabled ? 'Enabled' : 'Off by default'}</Badge></div>
       <p>Enable only when you want NousDūta to send narrowly scoped replies on your behalf. This is separate from AI-processing consent and is disabled unless you explicitly opt in here.</p>
       <label className="automation-toggle">
-        <input type="checkbox" checked={autoSendEnabled} disabled={!autoSendEnabled && (!connected || !settings?.aiProcessingConsent)} onChange={(event) => { setAutoSendEnabled(event.target.checked); setConfirmation(''); }} />
+        <input type="checkbox" checked={autoSendEnabled} onChange={(event) => { setAutoSendEnabled(event.target.checked); setConfirmation(''); }} />
         <span><strong>Allow automatic sending</strong><small>{!connected ? 'Connect Gmail first.' : !settings?.aiProcessingConsent ? 'Accept AI-processing consent first.' : 'You can disable this at any time from Settings.'}</small></span>
       </label>
       <label className="automation-field">Exact recipient addresses allowed for automatic replies
