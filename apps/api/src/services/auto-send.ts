@@ -53,7 +53,7 @@ async function loadPolicy(client: PoolClient) {
   };
 }
 
-async function loadDraft(client: Awaited<ReturnType<typeof pool.connect>>, id: string) {
+async function loadDraft(client: PoolClient, id: string) {
   const result = await client.query<DraftRow>(
     `SELECT d.id,d.original_message_id,d.thread_id,d.to_email,e.from_email,d.subject,d.encrypted_body,d.status,
             e.received_at,e.label_ids,e.is_inbound,e.is_bounce,e.requires_reply,e.category,e.encrypted_analysis,
@@ -67,7 +67,7 @@ async function loadDraft(client: Awaited<ReturnType<typeof pool.connect>>, id: s
   return result.rows[0];
 }
 
-async function getEligibility(client: Awaited<ReturnType<typeof pool.connect>>, draft: DraftRow) {
+async function getEligibility(client: PoolClient, draft: DraftRow) {
   const [latest, sentCount] = await Promise.all([
     client.query<{ gmail_message_id: string; is_inbound: boolean }>(
       'SELECT gmail_message_id,is_inbound FROM emails WHERE thread_id=$1 ORDER BY received_at DESC NULLS LAST,gmail_message_id DESC LIMIT 1',
