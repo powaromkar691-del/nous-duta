@@ -406,7 +406,7 @@ apiRouter.get('/settings', async (_req, res) => {
 
 const autoSendSettingsSchema = z.object({
   enabled: z.boolean(),
-  allowedRecipients: z.array(z.string().email().max(254)).max(20),
+  allowedRecipients: z.array(z.string().max(254)).max(20),
   allowedCategories: z.array(z.enum(AUTO_SEND_CATEGORIES)).max(AUTO_SEND_CATEGORIES.length),
   dailyLimit: z.number().int().min(1).max(20),
   confirmation: z.string().optional()
@@ -419,12 +419,19 @@ apiRouter.post('/settings/auto-send', async (req, res) => {
     return;
   }
   const values = parsed.data;
-  const recipients = [...new Set(values.allowedRecipients.map((address) => address.trim().toLowerCase()))];
-  if (recipients.length !== values.allowedRecipients.length) {
+  const normalizedRecipients = values.allowedRecipients.map((address) => address.trim().toLowerCase()).filter(Boolean);
+  const recipients = [...new Set(normalizedRecipients)];
+  const hasDuplicateRecipients = recipients.length !== normalizedRecipients.length;
+  const hasInvalidRecipients = recipients.some((address) => !z.string().email().max(254).safeParse(address).success);
+  if (values.enabled && hasDuplicateRecipients) {
     res.status(400).json({ error: 'Recipient addresses must be unique.' });
     return;
   }
   if (values.enabled) {
+    if (hasInvalidRecipients) {
+      res.status(400).json({ error: 'Every automatic-reply recipient must be a valid email address.' });
+      return;
+    }
     if (values.confirmation !== 'ENABLE_AUTO_SEND') {
       res.status(400).json({ error: 'Type ENABLE_AUTO_SEND to confirm automatic sending.' });
       return;
