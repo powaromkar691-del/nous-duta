@@ -11,6 +11,8 @@ This record deliberately separates source-code controls from live-service eviden
 - [x] CodeQL static analysis and Dependabot update workflows.
 - [x] Separate liveness (`/health`) and readiness (`/ready`) endpoints; readiness checks all three migrations.
 - [x] PostgreSQL operational indexes for pending analysis, Gmail labels, runs, drafts, and audit history.
+- [x] Per-message exponential AI retry schedule, five-attempt dead-letter isolation, and explicit user-triggered retry.
+- [x] PostgreSQL integration migration coverage includes analysis retry/dead-letter fields.
 - [x] Stale worker-run recovery and oldest-first queued-email processing to prevent backlog starvation.
 - [x] Advisory-lock coordination across worker execution, Gmail Draft creation, and local data deletion.
 - [x] Live Gmail thread freshness check immediately before creating an approved draft.
