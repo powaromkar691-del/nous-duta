@@ -53,8 +53,8 @@ function initials(value?: string | null) {
 function Badge({ children, tone = 'neutral' }: { children: ReactNode; tone?: string }) {
   return <span className={`badge badge-${tone}`}>{children}</span>;
 }
-function Button({ children, onClick, variant = 'primary', disabled = false, className = '' }: { children: ReactNode; onClick?: () => void; variant?: 'primary' | 'secondary' | 'ghost' | 'danger'; disabled?: boolean; className?: string }) {
-  return <button type="button" className={`button button-${variant} ${className}`} disabled={disabled} onClick={onClick}>{children}</button>;
+function Button({ children, onClick, variant = 'primary', disabled = false, className = '', title }: { children: ReactNode; onClick?: () => void; variant?: 'primary' | 'secondary' | 'ghost' | 'danger'; disabled?: boolean; className?: string; title?: string }) {
+  return <button type="button" className={`button button-${variant} ${className}`} disabled={disabled} onClick={onClick} title={title}>{children}</button>;
 }
 
 export default function App() {
