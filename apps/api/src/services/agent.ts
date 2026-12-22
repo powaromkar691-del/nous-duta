@@ -28,7 +28,7 @@ async function analyzePendingEmails(runId: string) {
      FROM emails
      WHERE analyzed_at IS NULL
        AND NOT (label_ids ?| ARRAY['SPAM','TRASH','DRAFT'])
-     ORDER BY received_at DESC NULLS LAST
+     ORDER BY received_at ASC NULLS LAST
      LIMIT $1`,
     [env.MAX_AI_EMAILS_PER_RUN]
   );
