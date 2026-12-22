@@ -38,7 +38,7 @@ NousDūta connects to one Gmail account, builds a local working view of recent m
 | Human review | Edit, approve or reject suggested replies in the dashboard |
 | Gmail draft creation | An approved proposal is saved to Gmail Drafts; it is not sent |
 | Delivery failures | Common bounce notices are flagged for review |
-| Operations | Run history, counters, audit events and PostgreSQL advisory lock |
+| Operations | Run history, queue counters, audit events, stale-run recovery and PostgreSQL advisory locking |\n| Privacy controls | Snapshot-consistent data export, password-confirmed local deletion and Google token-revocation attempt |\n| Operational alerts | Optional webhook alerts for partial/failed runs and interrupted-run recovery |\n| Key management | AES-256-GCM envelope tests and transactional encryption-key rotation utility |
 | Schedule | Render Cron blueprint configured for 09:00 Asia/Kolkata |
 
 ### A deliberately narrow permission boundary
@@ -116,14 +116,14 @@ nous-duta/
 │   ├── api/
 │   │   └── src/
 │   │       ├── middleware/       # dashboard authentication
-│   │       ├── routes/           # auth and dashboard endpoints
+│   │       ├── routes/           # auth, dashboard and privacy endpoints
 │   │       ├── services/         # mailbox sync and daily agent
 │   │       ├── ai.ts             # structured AI analysis
 │   │       ├── config.ts         # validated environment
 │   │       ├── db.ts             # PostgreSQL access
 │   │       ├── gmail.ts          # Gmail OAuth/API client
 │   │       ├── gmail-content.ts  # MIME parsing and reply construction
-│   │       ├── security.ts       # AES-256-GCM helpers
+│   │       ├── crypto-envelope.ts # tested AES-256-GCM envelope\n│   │       ├── rotate-encryption-key.ts # transactional data-key rotation\n│   │       ├── ops.ts            # privacy-safe operational webhook alerts\n│   │       ├── security.ts       # session and encryption helpers
 │   │       ├── server.ts         # API and production static hosting
 │   │       └── worker.ts         # scheduled worker entry point
 │   └── web/
@@ -224,7 +224,7 @@ See [`.env.example`](.env.example) for the full template.
 | `MAX_EMAILS_TO_SYNC` | Upper bound on messages fetched in one worker execution |
 | `MAX_AI_EMAILS_PER_RUN` | Upper bound on pending emails analysed in one run |
 | `AI_EMAIL_CONCURRENCY` | Bounded AI request concurrency |
-| `SENDING_POLICY` | Currently fixed to `review` |
+| `SENDING_POLICY` | Currently fixed to `review` |\n| `SCHEDULED_JOB_ENABLED` | Dashboard attestation; defaults to `false` and should be `true` only after verifying the deployed cloud cron |\n| `OPS_WEBHOOK_URL` | Optional trusted HTTPS JSON webhook for privacy-safe operational failure alerts |\n| `TOKEN_ENCRYPTION_KEY_NEXT` | Temporary new key used only by the transactional key-rotation command; never leave it configured after rotation |
 
 ## Deploy to Render
 
@@ -240,7 +240,7 @@ Before connecting a real mailbox, verify the OAuth publishing status and callbac
 
 ## Security & privacy
 
-Security notes and data-flow details are documented in [`docs/SECURITY.md`](docs/SECURITY.md). The deployed application also serves a public [privacy notice](/privacy.html) describing Gmail access, OpenAI processing, storage, consent, and retention.
+Security notes and data-flow details are documented in [`docs/SECURITY.md`](docs/SECURITY.md). The deployed application also serves a public [privacy notice](/privacy.html) describing Gmail access, OpenAI processing, storage, consent, export, deletion, and retention. See the [operations runbook](docs/OPERATIONS.md) for backup/restore and key-rotation procedures.
 
 - OAuth tokens, message content and analysis are encrypted before they are stored in PostgreSQL.
 - The browser does not receive OAuth refresh tokens, Google client secrets, database credentials or the OpenAI API key.
@@ -249,13 +249,13 @@ Security notes and data-flow details are documented in [`docs/SECURITY.md`](docs
 - Email content is treated as untrusted data. The model receives no tools and cannot execute mailbox operations.
 - `store: false` is set for Responses API calls. This does not disable all abuse-monitoring retention; review your OpenAI data controls before using sensitive mail.
 - The Gmail scopes are restricted scopes. Review Google verification and security-assessment requirements before any public distribution.
-- A separate consent record is required before connecting Gmail and before each AI processing batch. Revoking consent blocks future analyses and draft approvals; it does not automatically delete previously stored mailbox records.
+- A separate consent record is required before connecting Gmail and before each AI processing batch. Revoking consent blocks future analyses and draft approvals; use the Settings deletion control to remove stored application data.
 
 **Data-flow choice:** message text and selected metadata are sent from your server to the OpenAI API for analysis. Only connect an account after reviewing this flow and the applicable provider retention policies.
 
 ## Quality checks
 
-GitHub Actions runs TypeScript checks, the test suite, dependency audit and production builds on pushes and pull requests to `main`. The workflow applies compatible npm security fixes and keeps the lockfile committed. The latest audit reported **zero known vulnerabilities**. Run the same checks locally with `npm run check`.
+GitHub Actions runs TypeScript checks, unit tests, a strict dependency audit, production builds, and PostgreSQL migration integration checks. CodeQL and Dependabot add static analysis and dependency update proposals. CI does not mutate or commit dependency files. Run the application checks locally with `npm run check`.
 
 ## Current status and known limits
 
@@ -269,8 +269,8 @@ Current limits:
 - Bounce notices are flagged for review; alternate recipient discovery is not automated.
 - Replies are suggestions. No message is automatically sent.
 - A model response is a suggestion, not a source of truth; review dates, recipients and commitments before approving drafts.
-- Backups, restore drills, data export and deletion workflows should be completed before storing important mailbox history long-term.
-- The automated test suite currently covers message parsing and RFC 822 draft construction; it does not yet include mocked OAuth, database integration or browser end-to-end tests.
+- Data export and local deletion are implemented. Production database backups, retention, and restore drills remain dependent on the selected hosting plan and must be verified separately.
+- Automated tests cover message parsing, RFC 822 draft construction, AI policy rules, and AES-256-GCM encryption behaviour; CI also applies migrations to disposable PostgreSQL. Mocked OAuth, real-provider and browser end-to-end suites remain future work.
 
 ## Design references
 
