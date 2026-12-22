@@ -48,7 +48,7 @@ NousDūta connects to one Gmail account, builds a working index of recent messag
 
 ### A deliberate permission boundary
 
-The product is **review-first by default**. Automatic sending is a separate, owner-controlled opt-in in Settings and starts disabled. The owner must explicitly enable it, type `ENABLE_AUTO_SEND`, and maintain an exact recipient allowlist. The owner can restrict eligible replies to personal, work, and academic categories and set a rolling daily cap (1–20).
+The product is **review-first by default**. Automatic sending is a separate, owner-controlled opt-in in Settings and starts disabled. The owner must explicitly enable it, type `ENABLE_AUTO_SEND`, and maintain an exact allowlist containing both the original sender and the actual Reply-To/From recipient (when these differ). The owner can restrict eligible replies to personal, work, and academic categories and set a rolling daily cap (1–20).
 
 Even when enabled, the worker only considers a fresh (under 24 hours), latest unanswered inbound message whose recipient exactly matches the allowlist, whose category is selected, and whose model confidence is at least 95%. Spam, trash, drafts, bounces, promotions, newsletters, notifications, finance, shopping, travel and other unselected categories remain review-only. The worker re-checks the live Gmail thread immediately before sending. All sends are audited. A timeout after a send request is treated as ambiguous, is never retried automatically, and requires the owner to check Gmail Sent and reconcile it in the dashboard.
 
