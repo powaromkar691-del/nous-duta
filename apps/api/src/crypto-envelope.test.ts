@@ -20,7 +20,10 @@ describe('AES-256-GCM encrypted storage envelope', () => {
     const key = randomBytes(32);
     const encrypted = encryptWithKey('sensitive', key);
     const [iv, tag, body] = encrypted.split('.');
-    const tampered = `${iv}.${tag}.${Buffer.from(body ?? '', 'base64url').toString('base64url').replace(/.$/, 'A')}`;
+    const encodedBody = Buffer.from(body ?? '', 'base64url').toString('base64url');
+    const last = encodedBody.at(-1) ?? 'A';
+    const changed = last === 'A' ? 'B' : 'A';
+    const tampered = `${iv}.${tag}.${encodedBody.slice(0, -1)}${changed}`;
     expect(() => decryptWithKey(tampered, key)).toThrow();
     expect(() => decryptWithKey('not-an-envelope', key)).toThrow();
   });
