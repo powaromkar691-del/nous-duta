@@ -63,6 +63,9 @@ export default function App() {
   const [view, setView] = useState<View>('overview');
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [emails, setEmails] = useState<Email[]>([]);
+  const [emailOffset, setEmailOffset] = useState(0);
+  const [hasMoreEmails, setHasMoreEmails] = useState(false);
+  const [loadingMoreEmails, setLoadingMoreEmails] = useState(false);
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [runs, setRuns] = useState<Run[]>([]);
   const [activity, setActivity] = useState<ActivityItem[]>([]);
@@ -87,9 +90,26 @@ export default function App() {
       api<Dashboard>('/api/dashboard'), api<Email[]>('/api/emails?limit=100'), api<Draft[]>('/api/drafts'),
       api<Run[]>('/api/runs'), api<ActivityItem[]>('/api/activity'), api<Settings>('/api/settings')
     ]);
-    setDashboard(summary); setGmail(summary.connection); setEmails(emailRows); setDrafts(draftRows);
+    setDashboard(summary); setGmail(summary.connection); setEmails(emailRows); setEmailOffset(emailRows.length);
+    setHasMoreEmails(emailRows.length < summary.stats.total); setDrafts(draftRows);
     setRuns(runRows); setActivity(activityRows); setSettings(settingsRow);
   }, []);
+
+  const loadMoreEmails = useCallback(async () => {
+    if (!hasMoreEmails || loadingMoreEmails) return;
+    setLoadingMoreEmails(true);
+    try {
+      const nextOffset = emailOffset;
+      const nextRows = await api<Email[]>(`/api/emails?limit=100&offset=${nextOffset}`);
+      setEmails((current) => {
+        const existing = new Set(current.map((email) => email.gmail_message_id));
+        return [...current, ...nextRows.filter((email) => !existing.has(email.gmail_message_id))];
+      });
+      setEmailOffset(nextOffset + nextRows.length);
+      setHasMoreEmails(nextRows.length === 100);
+    } catch (reason) { reportError(reason); }
+    finally { setLoadingMoreEmails(false); }
+  }, [emailOffset, hasMoreEmails, loadingMoreEmails]);
 
   useEffect(() => {
     let active = true;
@@ -387,7 +407,7 @@ export default function App() {
       {!connected && view !== 'settings' && <div className="connect-banner"><div className="banner-icon"><Mail size={20} /></div><div><strong>Connect your Gmail account to activate NousDūta</strong><p>Read and analyse email, then prepare replies. Automatic sending remains off until the mailbox owner explicitly enables it in Settings.</p></div><Button onClick={() => openGmailConsent()}>Connect Gmail <ArrowUpRight size={15} /></Button></div>}
 
       {view === 'overview' && <DashboardView dashboard={dashboard} onNavigate={setView} onRefresh={refresh} onRun={runNow} busy={busy} autoSendEnabled={Boolean(settings?.autoSend.enabled)} canRun={Boolean(connected && settings?.aiProcessingConsent)} />}
-      {view === 'emails' && <EmailsView emails={filteredEmails} totalCount={dashboard?.stats.total ?? emails.length} search={search} setSearch={setSearch} onRetryAnalysis={retryEmailAnalysis} busy={busy} />}
+      {view === 'emails' && <EmailsView emails={filteredEmails} loadedCount={emails.length} totalCount={dashboard?.stats.total ?? emails.length} hasMore={hasMoreEmails} loadingMore={loadingMoreEmails} onLoadMore={loadMoreEmails} search={search} setSearch={setSearch} onRetryAnalysis={retryEmailAnalysis} busy={busy} />
       {view === 'drafts' && <DraftsView drafts={drafts} onApprove={approveDraft} onReject={rejectDraft} onSave={saveDraft} onReconcileSend={reconcileAutoSend} busy={busy} autoSendEnabled={Boolean(settings?.autoSend.enabled)} />}
       {view === 'activity' && <ActivityView runs={runs} activity={activity} />}
       {view === 'settings' && <SettingsView settings={settings} onConnect={openGmailConsent} onRevokeConsent={revokeAiConsent} onExportData={exportPersonalData} onDeleteData={openDeleteData} onRun={runNow} onRefresh={refresh} onSaveAutoSend={saveAutoSend} busy={busy} />}
@@ -460,7 +480,7 @@ function EmptyState({ icon: Icon, title, detail }: { icon: typeof Inbox; title: 
   return <div className="empty-state"><div><Icon size={23} /></div><strong>{title}</strong><p>{detail}</p></div>;
 }
 
-function EmailsView({ emails, totalCount, search, setSearch, onRetryAnalysis, busy }: { emails: Email[]; totalCount: number; search: string; setSearch: (value: string) => void; onRetryAnalysis: (id: string) => Promise<boolean>; busy: boolean }) {
+function EmailsView({ emails, loadedCount, totalCount, hasMore, loadingMore, onLoadMore, search, setSearch, onRetryAnalysis, busy }: { emails: Email[]; loadedCount: number; totalCount: number; hasMore: boolean; loadingMore: boolean; onLoadMore: () => void; search: string; setSearch: (value: string) => void; onRetryAnalysis: (id: string) => Promise<boolean>; busy: boolean }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedDetail, setSelectedDetail] = useState<Email | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -479,10 +499,10 @@ function EmailsView({ emails, totalCount, search, setSearch, onRetryAnalysis, bu
     if (selected && !emails.some((email) => email.gmail_message_id === selected)) setSelected(null);
   }, [emails, selected]);
   const selectedEmail = selectedDetail ?? emails.find((email) => email.gmail_message_id === selected);
-  return <section className="page-content"><div className="page-heading"><div><div className="eyebrow">MAILBOX INTELLIGENCE</div><h1>Email intelligence<span className="heading-period">.</span></h1><p>Prioritised conversations, summaries and next actions.</p></div><div className="result-count">{emails.length === totalCount ? `${totalCount.toLocaleString('en-IN')} messages` : `Showing ${emails.length.toLocaleString('en-IN')} of ${totalCount.toLocaleString('en-IN')}`}</div></div>
+  return <section className="page-content"><div className="page-heading"><div><div className="eyebrow">MAILBOX INTELLIGENCE</div><h1>Email intelligence<span className="heading-period">.</span></h1><p>Prioritised conversations, summaries and next actions.</p></div><div className="result-count">{emails.length.toLocaleString('en-IN')} shown · {loadedCount.toLocaleString('en-IN')} loaded · {totalCount.toLocaleString('en-IN')} total</div></div>
     <div className="toolbar"><div className="search-field"><Search size={16} aria-hidden="true" /><input aria-label="Search indexed emails" type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search sender, subject, summary or category..." /></div><Badge tone="blue">Read and analyse only</Badge></div>
     <div className="panel email-browser"><div className="list-header"><span>CONVERSATION</span><span>CLASSIFICATION</span><span>RECEIVED</span></div>
-      {emails.length ? emails.map((email) => <button className={`browser-row ${selected === email.gmail_message_id ? 'selected' : ''}`} key={email.gmail_message_id} aria-expanded={selected === email.gmail_message_id} onClick={() => setSelected(selected === email.gmail_message_id ? null : email.gmail_message_id)}>
+      {emails.length ? emails.map((email) => <button type="button" className={`browser-row ${selected === email.gmail_message_id ? 'selected' : ''}`} key={email.gmail_message_id} aria-expanded={selected === email.gmail_message_id} onClick={() => setSelected(selected === email.gmail_message_id ? null : email.gmail_message_id)}>
         <div className="browser-sender"><div className="avatar">{initials(email.from_name || email.from_email)}</div><div><strong>{email.from_name || email.from_email || 'Unknown sender'}</strong><span>{email.subject}</span><small>{email.analysis?.summary || email.snippet || 'Not analysed yet'}</small></div></div>
         <div className="browser-class"><Badge>{email.category || 'pending'}</Badge><Badge tone={email.priority === 'urgent' ? 'red' : email.priority === 'high' ? 'orange' : 'neutral'}>{email.priority || 'unranked'}</Badge>{email.requires_reply && <Badge tone="blue">Reply needed</Badge>}{email.analysis_state === 'failed' && <Badge tone="red">Analysis failed</Badge>}{email.analysis_state === 'retrying' && <Badge tone="orange">Retry scheduled</Badge>}</div>
         <div className="browser-date">{formatDate(email.received_at)}</div>
