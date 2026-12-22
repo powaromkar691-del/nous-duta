@@ -16,6 +16,7 @@ type DraftRow = {
   original_message_id: string;
   thread_id: string;
   to_email: string;
+  from_email: string | null;
   subject: string;
   encrypted_body: string;
   status: string;
@@ -53,7 +54,7 @@ async function loadPolicy(client: Awaited<ReturnType<typeof pool.connect>>) {
 
 async function loadDraft(client: Awaited<ReturnType<typeof pool.connect>>, id: string) {
   const result = await client.query<DraftRow>(
-    `SELECT d.id,d.original_message_id,d.thread_id,d.to_email,d.subject,d.encrypted_body,d.status,
+    `SELECT d.id,d.original_message_id,d.thread_id,d.to_email,e.from_email,d.subject,d.encrypted_body,d.status,
             e.received_at,e.label_ids,e.is_inbound,e.is_bounce,e.requires_reply,e.category,e.encrypted_analysis,
             e.message_id_header,e.references_header
      FROM proposed_drafts d
@@ -89,6 +90,7 @@ async function getEligibility(client: Awaited<ReturnType<typeof pool.connect>>, 
       dailyLimit: 5,
       sentLast24Hours: Number(sentCount.rows[0]?.count ?? 0),
       recipient: draft.to_email,
+      senderAddress: draft.from_email ?? '',
       category: draft.category ?? '',
       confidence: Number(analysis.confidence ?? 0),
       requiresReply: draft.requires_reply,
