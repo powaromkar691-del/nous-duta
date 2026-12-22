@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Activity, AlertTriangle, ArrowDownRight, ArrowUpRight, Bell, Check, CheckCircle2,
-  ChevronDown, CircleHelp, Clock3, Cloud, Command, FilePenLine, Inbox, LayoutDashboard,
+  ChevronDown, CircleHelp, Clock3, Cloud, Command, Download, FilePenLine, Inbox, LayoutDashboard,
   LoaderCircle, LogOut, Mail, Menu, RefreshCw, Search, Send, Settings2, ShieldCheck,
   Sparkles, X, Zap
 } from 'lucide-react';
@@ -18,7 +18,7 @@ type Run = { id: string; status: string; trigger_type: string; started_at: strin
 type Email = { gmail_message_id: string; thread_id?: string; from_name: string | null; from_email: string | null; subject: string; received_at: string | null; category: string | null; priority: string | null; requires_reply: boolean; is_bounce: boolean; snippet?: string; body?: string; analysis?: { summary?: string; actionItems?: string[]; deadlines?: { item: string; date: string | null }[]; confidence?: number } | null };
 type Draft = { id: string; to_email: string; subject: string; body: string; status: string; created_at: string; from_name: string | null; from_email: string | null; original_subject: string };
 type ActivityItem = { id: number; action: string; entity_type: string | null; entity_id: string | null; details: Record<string, unknown>; created_at: string };
-type Settings = { connection: Dashboard['connection']; timezone: string; scheduledTime: string; cronUtc: string; sendingPolicy: string; initialSyncDays: number; maxAiEmailsPerRun: number; aiProcessingConsent: boolean; aiProcessingConsentAt: string | null; capabilities: Record<string, boolean> };
+type Settings = { connection: Dashboard['connection']; timezone: string; scheduledTime: string; cronUtc: string; sendingPolicy: string; initialSyncDays: number; maxAiEmailsPerRun: number; aiProcessingConsent: boolean; aiProcessingConsentAt: string | null; scheduleConfigured: boolean; capabilities: Record<string, boolean> };
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
@@ -118,6 +118,58 @@ export default function App() {
     finally { setBusy(false); }
   }
 
+  async function exportPersonalData() {
+    setBusy(true); setError('');
+    try {
+      const response = await fetch('/api/privacy/export', { credentials: 'same-origin' });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        throw new Error(payload.error || `Export failed (${response.status}).`);
+      }
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = `nousduta-data-export-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(objectUrl);
+      notify('Your NousDūta data export has been downloaded.');
+    } catch (e) { reportError(e); }
+    finally { setBusy(false); }
+  }
+
+  async function deletePersonalData() {
+    if (!window.confirm('This permanently deletes mailbox data stored in NousDūta, local draft suggestions, OAuth tokens, run history and sessions. It does not delete messages or drafts inside Gmail. Continue?')) return;
+    const confirmation = window.prompt('Type DELETE_MY_DATA exactly to continue:') || '';
+    if (confirmation !== 'DELETE_MY_DATA') {
+      notify('Data deletion cancelled. The confirmation phrase did not match.');
+      return;
+    }
+    const password = window.prompt('Re-enter your NousDūta workspace password:') || '';
+    if (!password) return;
+    setBusy(true); setError('');
+    try {
+      const result = await api<{ message: string; googleTokenRevocationConfirmed: boolean | null }>('/api/privacy/delete', {
+        method: 'POST',
+        body: JSON.stringify({ confirmation, password })
+      });
+      setAuthenticated(false);
+      setGmail(null);
+      setDashboard(null);
+      setEmails([]);
+      setDrafts([]);
+      setRuns([]);
+      setActivity([]);
+      setSettings(null);
+      window.alert(result.message + (result.googleTokenRevocationConfirmed === false
+        ? '\\n\\nGoogle token revocation could not be confirmed. Revoke NousDūta access from your Google Account security settings.'
+        : ''));
+    } catch (e) { reportError(e); }
+    finally { setBusy(false); }
+  }
+
   async function login(password: string) {
     setBusy(true); setError('');
     try { await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ password }) }); setAuthenticated(true); await loadWorkspace(); }
@@ -198,7 +250,7 @@ export default function App() {
       {view === 'emails' && <EmailsView emails={filteredEmails} search={search} setSearch={setSearch} />}
       {view === 'drafts' && <DraftsView drafts={drafts} onApprove={approveDraft} onReject={rejectDraft} onSave={saveDraft} busy={busy} />}
       {view === 'activity' && <ActivityView runs={runs} activity={activity} />}
-      {view === 'settings' && <SettingsView settings={settings} onConnect={openGmailConsent} onRevokeConsent={revokeAiConsent} onRun={runNow} onRefresh={refresh} busy={busy} />}
+      {view === 'settings' && <SettingsView settings={settings} onConnect={openGmailConsent} onRevokeConsent={revokeAiConsent} onExportData={exportPersonalData} onDeleteData={deletePersonalData} onRun={runNow} onRefresh={refresh} busy={busy} />}
 
       <footer className="footer"><span>NousDūta · Private email intelligence</span><span><ShieldCheck size={13} /> Review-first mode is active</span></footer>
       {showConsent && <GmailConsentModal checked={consentChecked} busy={busy} onCheckedChange={setConsentChecked} onCancel={() => setShowConsent(false)} onConfirm={confirmGmailConsent} />}
@@ -306,16 +358,25 @@ function ActivityView({ runs, activity }: { runs: Run[]; activity: ActivityItem[
   </section>;
 }
 
-function SettingsView({ settings, onConnect, onRevokeConsent, onRun, onRefresh, busy }: { settings: Settings | null; onConnect: () => void; onRevokeConsent: () => void; onRun: () => void; onRefresh: () => void; busy: boolean }) {
+function SettingsView({ settings, onConnect, onRevokeConsent, onExportData, onDeleteData, onRun, onRefresh, busy }: { settings: Settings | null; onConnect: () => void; onRevokeConsent: () => void; onExportData: () => void; onDeleteData: () => void; onRun: () => void; onRefresh: () => void; busy: boolean }) {
   const connected = Boolean(settings?.connection);
   return <section className="page-content"><div className="page-heading"><div><div className="eyebrow">CONFIGURATION</div><h1>Agent settings<span className="heading-period">.</span></h1><p>Mailbox connection, schedule and the guardrails that govern the agent.</p></div><Button variant="secondary" onClick={onRefresh} disabled={busy}><RefreshCw size={15} /> Refresh status</Button></div>
     <div className="settings-grid"><div className="panel setting-card"><div className="setting-icon"><Mail size={19} /></div><div className="setting-title"><h3>Gmail connection</h3><Badge tone={connected ? 'green' : 'orange'}>{connected ? 'Connected' : 'Not connected'}</Badge></div><p>{settings?.connection?.email || 'Connect a Google account to allow mailbox analysis and draft creation.'}</p><div className="setting-foot">{connected ? `Initial scan ${settings?.connection?.initial_sync_complete ? 'completed' : 'pending'} · Last sync ${formatDate(settings?.connection?.last_synced_at)}` : 'OAuth uses offline access so cloud runs can work while you are away.'}</div><Button variant="secondary" onClick={onConnect}>{connected ? 'Reconnect Gmail' : 'Connect Gmail'} <ArrowUpRight size={15} /></Button></div>
-      <div className="panel setting-card"><div className="setting-icon"><Clock3 size={19} /></div><div className="setting-title"><h3>Daily automation</h3><Badge tone="green">09:00 IST</Badge></div><p>Scheduled execution is handled by Render Cron, not by a timer running on your laptop.</p><div className="schedule-detail"><span>India time</span><b>{settings?.scheduledTime || '09:00'} · {settings?.timezone || 'Asia/Kolkata'}</b><span>UTC cron expression</span><b className="mono">{settings?.cronUtc || '30 3 * * *'}</b></div><Button variant="secondary" onClick={onRun} disabled={busy || !connected}>Run agent now <Zap size={15} /></Button></div>
+      <div className="panel setting-card"><div className="setting-icon"><Clock3 size={19} /></div><div className="setting-title"><h3>Daily automation</h3><Badge tone={settings?.scheduleConfigured ? 'green' : 'orange'}>{settings?.scheduleConfigured ? 'Enabled' : 'Not verified'}</Badge></div><p>Scheduled execution is handled by the cloud scheduler, not by a timer on your laptop. The dashboard shows enabled only after the deployment explicitly confirms the schedule.</p><div className="schedule-detail"><span>India time</span><b>{settings?.scheduledTime || '09:00'} · {settings?.timezone || 'Asia/Kolkata'}</b><span>UTC cron expression</span><b className="mono">{settings?.cronUtc || '30 3 * * *'}</b></div><Button variant="secondary" onClick={onRun} disabled={busy || !connected}>Run agent now <Zap size={15} /></Button></div>
       <div className="panel setting-card"><div className="setting-icon"><ShieldCheck size={19} /></div><div className="setting-title"><h3>Approval and safety</h3><Badge tone="blue">Review-only</Badge></div><p>The agent prepares suggested replies, but every Gmail action that changes the mailbox requires your approval.</p><div className="capability-list"><span><CheckCircle2 size={15} /> Read and classify email</span><span><CheckCircle2 size={15} /> Create a Gmail draft after approval</span><span><X size={15} /> Send email automatically</span><span><X size={15} /> Delete, archive or forward messages</span></div></div>
       <div className="panel setting-card"><div className="setting-icon"><Sparkles size={19} /></div><div className="setting-title"><h3>Intelligence settings</h3><Badge>OpenAI</Badge></div><p>AI analyses email content for priority, summaries, actions, bounce notifications and reply suggestions.</p><div className="schedule-detail"><span>Historical scan window</span><b>{settings?.initialSyncDays ?? 90} days</b><span>Maximum AI messages per run</span><b>{settings?.maxAiEmailsPerRun ?? 250}</b><span>Sending policy</span><b>Approval required</b></div></div>
     </div>
     <div className="panel setting-card consent-setting"><div className="setting-title"><h3>AI data processing consent</h3><Badge tone={settings?.aiProcessingConsent ? 'green' : 'orange'}>{settings?.aiProcessingConsent ? 'Active' : 'Not accepted'}</Badge></div><p>NousDūta sends message text and selected headers to OpenAI for classification, summarisation and reply suggestions. Revoking consent stops future AI processing, but does not erase content already stored in your database.</p><div className="setting-foot">{settings?.aiProcessingConsentAt ? `Accepted ${formatDate(settings.aiProcessingConsentAt)}` : 'Consent is required before Gmail can be connected.'}</div><div className="setting-actions">{!settings?.aiProcessingConsent ? <Button onClick={onConnect}>Review privacy notice</Button> : <Button variant="danger" onClick={onRevokeConsent} disabled={busy}>Revoke AI consent</Button>}</div></div>
-    <div className="privacy-callout"><ShieldCheck size={18} /><div><strong>Private data handling</strong><p>OAuth tokens and stored message bodies are encrypted by the application. OpenAI states API data is not used to train models by default; standard abuse-monitoring retention may still apply. Review provider data controls and Google OAuth restricted-scope requirements before connecting a personal mailbox.</p></div></div>
+    <div className="panel setting-card consent-setting">
+      <div className="setting-title"><h3>Your data</h3><Badge tone="blue">Account controls</Badge></div>
+      <p>Download a portable copy of the mailbox data stored by NousDūta, or permanently remove the application's local data and Google OAuth credentials. These controls do not change messages or drafts inside Gmail.</p>
+      <div className="setting-actions">
+        <Button variant="secondary" onClick={onExportData} disabled={busy}><Download size={15} /> Export my data</Button>
+        <Button variant="danger" onClick={onDeleteData} disabled={busy}><Trash2 size={15} /> Delete all NousDūta data</Button>
+      </div>
+      <div className="setting-foot">Deletion requires the exact confirmation phrase and your workspace password. Google access revocation is attempted as part of deletion.</div>
+    </div>
+    <div className="privacy-callout"><ShieldCheck size={18} /><div><strong>Private data handling</strong><p>OAuth tokens and stored message bodies are encrypted by the application. OpenAI API inputs are sent with storage disabled; provider abuse-monitoring retention may still apply. Review provider data controls and Google OAuth restricted-scope requirements before connecting a personal mailbox.</p></div></div>
   </section>;
 }
 
