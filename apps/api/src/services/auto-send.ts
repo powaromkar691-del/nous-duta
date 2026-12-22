@@ -1,3 +1,4 @@
+import type { PoolClient } from 'pg';
 import { pool, query } from '../db.js';
 import { decrypt } from '../security.js';
 import { getGmailClient, flushOAuthTokenWrites } from '../gmail.js';
@@ -31,7 +32,7 @@ type DraftRow = {
   references_header: string | null;
 };
 
-async function loadPolicy(client: Awaited<ReturnType<typeof pool.connect>>) {
+async function loadPolicy(client: PoolClient) {
   const [settingsResult, consentResult, connectionResult] = await Promise.all([
     client.query<AutomationSettings>(
       "SELECT enabled,allowed_recipients,allowed_categories,daily_limit FROM sending_automation_settings WHERE id='primary' FOR SHARE"
