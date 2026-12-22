@@ -48,8 +48,8 @@ apiRouter.get('/dashboard', async (_req, res) => {
 apiRouter.get('/emails', async (req, res) => {
   const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
   const result = await query(
-    `SELECT gmail_message_id,thread_id,from_name,from_email,to_email,subject,received_at,label_ids,category,priority,requires_reply,is_bounce,
-       encrypted_content,encrypted_analysis FROM emails ORDER BY received_at DESC NULLS LAST LIMIT $1`, [limit]
+    `SELECT gmail_message_id,thread_id,from_name,from_email,to_email,subject,received_at,label_ids,category,priority,requires_reply,is_bounce,analysis_state,analysis_attempts,last_analysis_error,
+       encrypted_content,encrypted_analysis FROM emails ORDER BY received_at DESC NULLS LAST,gmail_message_id DESC LIMIT $1`, [limit]
   );
   res.json(result.rows.map((row) => {
     const content = row.encrypted_content ? JSON.parse(decrypt(row.encrypted_content)) : { body: '', snippet: '' };
@@ -60,7 +60,7 @@ apiRouter.get('/emails', async (req, res) => {
 
 apiRouter.get('/emails/:id', async (req, res) => {
   const result = await query(
-    `SELECT gmail_message_id,thread_id,from_name,from_email,to_email,subject,received_at,label_ids,category,priority,requires_reply,is_bounce,
+    `SELECT gmail_message_id,thread_id,from_name,from_email,to_email,subject,received_at,label_ids,category,priority,requires_reply,is_bounce,analysis_state,analysis_attempts,last_analysis_error,
        encrypted_content,encrypted_analysis FROM emails WHERE gmail_message_id=$1`, [req.params.id]
   );
   const row = result.rows[0];
@@ -68,6 +68,34 @@ apiRouter.get('/emails/:id', async (req, res) => {
   const content = row.encrypted_content ? JSON.parse(decrypt(row.encrypted_content)) : { body: '', snippet: '' };
   const analysis = row.encrypted_analysis ? JSON.parse(decrypt(row.encrypted_analysis)) : null;
   res.json({ ...row, encrypted_content: undefined, encrypted_analysis: undefined, snippet: content.snippet, body: content.body, analysis });
+});
+
+apiRouter.post('/emails/:id/retry-analysis', async (req, res) => {
+  const consent = await query("SELECT accepted_at FROM ai_processing_consents WHERE id='primary'");
+  if (!consent.rows[0]?.accepted_at) {
+    res.status(403).json({ error: 'AI processing consent is not active.' });
+    return;
+  }
+  const updated = await query(
+    `UPDATE emails
+     SET analyzed_at=NULL,analysis_attempts=0,analysis_state='pending',
+         next_analysis_at=NULL,last_analysis_error=NULL,updated_at=NOW()
+     WHERE gmail_message_id=$1 AND analysis_state='failed'
+     RETURNING gmail_message_id`,
+    [req.params.id]
+  );
+  if (!updated.rowCount) {
+    res.status(404).json({ error: 'No failed analysis was found for this message.' });
+    return;
+  }
+  await query(
+    'INSERT INTO audit_logs (action,entity_type,entity_id,details) VALUES ($1,$2,$3,$4::jsonb)',
+    ['email.analysis.retry_requested', 'email', req.params.id, JSON.stringify({ resetAttempts: true })]
+  );
+  res.status(202).json({ accepted: true, message: 'The message has been returned to the analysis queue.' });
+  void runAgent('manual').catch((error) =>
+    console.error('Manual retry run failed:', error instanceof Error ? error.name : 'UnknownError')
+  );
 });
 
 apiRouter.get('/drafts', async (_req, res) => {
@@ -305,10 +333,11 @@ apiRouter.get('/activity', async (_req, res) => {
 });
 
 apiRouter.get('/health-detail', async (_req, res) => {
-  const [connection, latestRun, queue, pendingDrafts] = await Promise.all([
+  const [connection, latestRun, queue, failedAnalysis, pendingDrafts] = await Promise.all([
     getConnectionSummary(),
     query('SELECT id,status,started_at,completed_at,error_message FROM agent_runs ORDER BY started_at DESC LIMIT 1'),
-    query<{ count: string }>('SELECT COUNT(*) AS count FROM emails WHERE analyzed_at IS NULL'),
+    query<{ count: string }>(`SELECT COUNT(*) AS count FROM emails WHERE analyzed_at IS NULL AND analysis_state IN ('pending','retrying') AND (next_analysis_at IS NULL OR next_analysis_at <= NOW())`),
+    query<{ count: string }>("SELECT COUNT(*) AS count FROM emails WHERE analysis_state='failed'"),
     query<{ count: string }>("SELECT COUNT(*) AS count FROM proposed_drafts WHERE status='pending'")
   ]);
   res.json({
@@ -319,6 +348,7 @@ apiRouter.get('/health-detail', async (_req, res) => {
     lastSyncAt: connection?.last_synced_at ?? null,
     latestRun: latestRun.rows[0] ?? null,
     queuedForAnalysis: Number(queue.rows[0]?.count ?? 0),
+    failedAnalysis: Number(failedAnalysis.rows[0]?.count ?? 0),
     pendingDrafts: Number(pendingDrafts.rows[0]?.count ?? 0),
     scheduleEnabled: env.SCHEDULED_JOB_ENABLED,
     scheduledTime: '09:00',
