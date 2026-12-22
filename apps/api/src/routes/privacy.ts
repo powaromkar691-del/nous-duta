@@ -47,10 +47,16 @@ function decodeEncryptedJson(value: string | null | undefined) {
 }
 
 privacyRouter.get('/export', async (_req, res) => {
+  const client = await pool.connect();
+  let transactionOpen = false;
   try {
+    // A repeatable-read snapshot prevents rows from being skipped or duplicated
+    // while mailbox activity continues during a large export.
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    transactionOpen = true;
     const [connection, consent] = await Promise.all([
-      query("SELECT email,last_synced_at,initial_sync_complete,connected_at FROM oauth_connections WHERE id='primary'"),
-      query("SELECT accepted_at,policy_version,updated_at FROM ai_processing_consents WHERE id='primary'")
+      client.query("SELECT email,last_synced_at,initial_sync_complete,connected_at FROM oauth_connections WHERE id='primary'"),
+      client.query("SELECT accepted_at,policy_version,updated_at FROM ai_processing_consents WHERE id='primary'")
     ]);
 
     res.status(200);
@@ -70,16 +76,13 @@ privacyRouter.get('/export', async (_req, res) => {
 
     await writeJsonArray(
       res,
-      async (offset) => {
-        const result = await query<Record<string, unknown>>(
-          `SELECT gmail_message_id,thread_id,from_name,from_email,reply_to_email,to_email,subject,
-                  message_id_header,references_header,received_at,label_ids,is_inbound,is_bounce,
-                  encrypted_content,encrypted_analysis,category,priority,requires_reply,analyzed_at,created_at,updated_at
-           FROM emails ORDER BY gmail_message_id LIMIT $1 OFFSET $2`,
-          [pageSize, offset]
-        );
-        return result.rows;
-      },
+      async (offset) => (await client.query<Record<string, unknown>>(
+        `SELECT gmail_message_id,thread_id,from_name,from_email,reply_to_email,to_email,subject,
+                message_id_header,references_header,received_at,label_ids,is_inbound,is_bounce,
+                encrypted_content,encrypted_analysis,category,priority,requires_reply,analyzed_at,created_at,updated_at
+         FROM emails ORDER BY gmail_message_id LIMIT $1 OFFSET $2`,
+        [pageSize, offset]
+      )).rows,
       (row) => {
         const { encrypted_content, encrypted_analysis, ...safe } = row;
         return {
@@ -93,14 +96,11 @@ privacyRouter.get('/export', async (_req, res) => {
     await writeChunk(res, ',"drafts":');
     await writeJsonArray(
       res,
-      async (offset) => {
-        const result = await query<Record<string, unknown>>(
-          `SELECT id,original_message_id,thread_id,to_email,subject,status,gmail_draft_id,created_at,updated_at,encrypted_body
-           FROM proposed_drafts ORDER BY created_at,id LIMIT $1 OFFSET $2`,
-          [pageSize, offset]
-        );
-        return result.rows;
-      },
+      async (offset) => (await client.query<Record<string, unknown>>(
+        `SELECT id,original_message_id,thread_id,to_email,subject,status,gmail_draft_id,created_at,updated_at,encrypted_body
+         FROM proposed_drafts ORDER BY created_at,id LIMIT $1 OFFSET $2`,
+        [pageSize, offset]
+      )).rows,
       (row) => {
         const { encrypted_body, ...safe } = row;
         return { ...safe, body: decodeEncryptedJson(typeof encrypted_body === 'string' ? encrypted_body : null) };
@@ -110,7 +110,7 @@ privacyRouter.get('/export', async (_req, res) => {
     await writeChunk(res, ',"agentRuns":');
     await writeJsonArray(
       res,
-      async (offset) => (await query<Record<string, unknown>>(
+      async (offset) => (await client.query<Record<string, unknown>>(
         'SELECT id,trigger_type,status,started_at,completed_at,synced_count,analyzed_count,drafts_created,error_message FROM agent_runs ORDER BY started_at,id LIMIT $1 OFFSET $2',
         [pageSize, offset]
       )).rows,
@@ -120,18 +120,28 @@ privacyRouter.get('/export', async (_req, res) => {
     await writeChunk(res, ',"auditLogs":');
     await writeJsonArray(
       res,
-      async (offset) => (await query<Record<string, unknown>>(
+      async (offset) => (await client.query<Record<string, unknown>>(
         'SELECT id,action,entity_type,entity_id,details,created_at FROM audit_logs ORDER BY id LIMIT $1 OFFSET $2',
         [pageSize, offset]
       )).rows,
       (row) => row
     );
+
+    await client.query('COMMIT');
+    transactionOpen = false;
+    await query(
+      'INSERT INTO audit_logs (action,entity_type,details) VALUES ($1,$2,$3::jsonb)',
+      ['privacy.data_exported', 'privacy', JSON.stringify({ formatVersion: 1 })]
+    );
     await writeChunk(res, '}');
     res.end();
   } catch (error) {
+    if (transactionOpen) await client.query('ROLLBACK').catch(() => undefined);
     console.error('Privacy export failed:', error instanceof Error ? error.name : 'UnknownError');
     if (!res.headersSent) res.status(500).json({ error: 'The data export could not be completed.' });
     else res.destroy();
+  } finally {
+    client.release();
   }
 });
 
@@ -151,25 +161,35 @@ privacyRouter.post('/delete', async (req, res) => {
     return;
   }
 
-  let googleRevoked: boolean | null = null;
-  const stored = await query<{ encrypted_tokens: string }>(
-    "SELECT encrypted_tokens FROM oauth_connections WHERE id='primary'"
-  );
-  if (stored.rows[0]?.encrypted_tokens) {
-    try {
-      const credentials = JSON.parse(decrypt(stored.rows[0].encrypted_tokens));
-      const oauth = new google.auth.OAuth2(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET, env.GOOGLE_REDIRECT_URI);
-      oauth.setCredentials(credentials);
-      await oauth.revokeCredentials();
-      googleRevoked = true;
-    } catch {
-      googleRevoked = false;
-      console.warn('Google token revocation could not be confirmed; local deletion will continue.');
-    }
-  }
-
   const client = await pool.connect();
+  let lockAcquired = false;
+  let googleRevoked: boolean | null = null;
   try {
+    // Coordinate with the worker's advisory lock. Never erase records while a
+    // scheduled/manual run can still sync or write them back.
+    const lock = await client.query<{ locked: boolean }>('SELECT pg_try_advisory_lock(97203421) AS locked');
+    lockAcquired = Boolean(lock.rows[0]?.locked);
+    if (!lockAcquired) {
+      res.status(409).json({ error: 'The agent is currently running. Retry data deletion after the active run finishes.' });
+      return;
+    }
+
+    const stored = await client.query<{ encrypted_tokens: string }>(
+      "SELECT encrypted_tokens FROM oauth_connections WHERE id='primary'"
+    );
+    if (stored.rows[0]?.encrypted_tokens) {
+      try {
+        const credentials = JSON.parse(decrypt(stored.rows[0].encrypted_tokens));
+        const oauth = new google.auth.OAuth2(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET, env.GOOGLE_REDIRECT_URI);
+        oauth.setCredentials(credentials);
+        await oauth.revokeCredentials();
+        googleRevoked = true;
+      } catch {
+        googleRevoked = false;
+        console.warn('Google token revocation could not be confirmed; local deletion will continue.');
+      }
+    }
+
     await client.query('BEGIN');
     await client.query('DELETE FROM emails');
     await client.query('DELETE FROM oauth_connections');
@@ -188,8 +208,11 @@ privacyRouter.post('/delete', async (req, res) => {
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
-    throw error;
+    console.error('Local data deletion failed:', error instanceof Error ? error.name : 'UnknownError');
+    if (!res.headersSent) res.status(500).json({ error: 'Local data deletion could not be completed. No success was reported.' });
+    return;
   } finally {
+    if (lockAcquired) await client.query('SELECT pg_advisory_unlock(97203421)').catch(() => undefined);
     client.release();
   }
 
@@ -198,6 +221,6 @@ privacyRouter.post('/delete', async (req, res) => {
   res.json({
     ok: true,
     googleTokenRevocationConfirmed: googleRevoked,
-    message: 'NousDūta local mailbox data, OAuth credentials, drafts metadata, run history, consent records and sessions were deleted. Gmail messages and existing Gmail Drafts in Google were not modified.'
+    message: 'NousDūta local mailbox data, OAuth credentials, draft metadata, run history, consent records and sessions were deleted. Gmail messages and existing Gmail Drafts in Google were not modified.'
   });
 });
