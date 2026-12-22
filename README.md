@@ -1,316 +1,289 @@
 <div align="center">
-  <img src="assets/nousduta-mark.svg" alt="NousDūta — Intelligence in Motion" width="540" />
+  <img src="assets/nousduta-mark.svg" alt="NousDūta — Intelligence in Motion" width="520" />
   <br />
   <h1>NousDūta</h1>
   <p><strong>A more considered way to manage your inbox.</strong></p>
-  <p>It keeps track of important conversations, remembers what needs follow-up, and prepares replies with the right context — while you get on with your day.</p>
+  <p>Important conversations, open commitments, and replies that need attention — brought into one quieter workspace.</p>
   <p>
     <a href="https://github.com/powaromkar691-del/nous-duta/actions/workflows/ci.yml"><img src="https://github.com/powaromkar691-del/nous-duta/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-    <a href="https://github.com/powaromkar691-del/nous-duta"><img src="https://img.shields.io/badge/project-personal%20email%20agent-18243c?style=for-the-badge" alt="Personal email agent" /></a>
-    <img src="https://img.shields.io/badge/runtime-Node.js%2024-43853d?style=for-the-badge&logo=node.js&logoColor=white" alt="Node.js 24 LTS" />
-    <img src="https://img.shields.io/badge/TypeScript-5.x-3178c6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript" />
-    <img src="https://img.shields.io/badge/policy-review%20before%20drafting-c08a3e?style=for-the-badge" alt="Review first" />
+    <a href="https://github.com/powaromkar691-del/nous-duta/actions/workflows/codeql.yml"><img src="https://github.com/powaromkar691-del/nous-duta/actions/workflows/codeql.yml/badge.svg" alt="CodeQL" /></a>
+    <a href="https://github.com/powaromkar691-del/nous-duta/actions/workflows/scorecard.yml"><img src="https://github.com/powaromkar691-del/nous-duta/actions/workflows/scorecard.yml/badge.svg" alt="OpenSSF Scorecard" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/powaromkar691-del/nous-duta?style=flat" alt="MIT License" /></a>
+    <img src="https://img.shields.io/badge/Node.js-24_LTS-43853d?logo=node.js&logoColor=white" alt="Node.js 24 LTS" />
+    <img src="https://img.shields.io/badge/TypeScript-5.x-3178c6?logo=typescript&logoColor=white" alt="TypeScript" />
+    <img src="https://img.shields.io/badge/mailbox-Gmail_only-ea4335?logo=gmail&logoColor=white" alt="Gmail only" />
+    <img src="https://img.shields.io/badge/policy-human_review_required-18243c" alt="Human review required" />
   </p>
   <p>
-    <a href="#what-it-does">What it does</a> ·
+    <a href="#what-nousdūta-does">What it does</a> ·
     <a href="#architecture">Architecture</a> ·
-    <a href="#run-it-locally">Run locally</a> ·
-    <a href="#security--privacy">Security</a>
+    <a href="#get-started">Get started</a> ·
+    <a href="#self-hosting-on-render">Self-hosting</a> ·
+    <a href="#contributing">Contributing</a>
   </p>
 </div>
 
-
-> **The idea:** email should not become another job. NousDūta is a private, single-user assistant that turns a busy mailbox into a short, useful view of what matters — and leaves the final decision with you.
-
 ---
 
-## What it does
+> Email should not become another job. NousDūta is a self-hosted, single-user Gmail assistant that turns a busy mailbox into a clearer view of what matters — while leaving the final decision with its owner.
 
-NousDūta connects to one Gmail account, builds a local working view of recent mail, and helps make the next action clearer.
+## What NousDūta does
 
-| Area | Current implementation |
+NousDūta connects to one Gmail account, builds a working index of recent messages, and helps the mailbox owner decide what deserves attention.
+
+| Capability | Current behaviour |
 |---|---|
-| Mailbox connection | Server-side Google OAuth with offline access |
-| First sync | Paginated scan of the configured recent-mail window (90 days by default) |
-| Ongoing sync | Gmail `history.list` cursor, with a full-sync recovery path when Gmail expires the cursor |
-| Triage | Structured categories, priority, summaries, explicit action items and dates |
-| Reply suggestions | Contextual reply proposals for inbound messages that appear to need a response |
-| Human review | Edit, approve or reject suggested replies in the dashboard |
-| Gmail draft creation | An approved proposal is saved to Gmail Drafts; it is not sent |
-| Delivery failures | Common bounce notices are flagged for review |
-| Operations | Run history, queue counters, audit events, stale-run recovery and PostgreSQL advisory locking |
-| Privacy controls | Snapshot-consistent data export, password-confirmed local deletion and Google token-revocation attempt |
-| Operational alerts | Optional webhook alerts for partial/failed runs and interrupted-run recovery |
-| Key management | AES-256-GCM envelope tests and transactional encryption-key rotation utility |
-| Schedule | Render Cron blueprint configured for 09:00 Asia/Kolkata |
+| Gmail connection | Server-side Google OAuth with offline access |
+| Initial mailbox scan | Paginated lookback scan (90 days by default) |
+| Ongoing synchronisation | Gmail History API with cursor-expiry recovery |
+| Email intelligence | Structured categories, priority, summaries, action items and explicitly stated dates |
+| Reply suggestions | Contextual proposals for inbound messages that appear to need a response |
+| Human review | Edit, approve or reject proposals in the dashboard |
+| Gmail Draft creation | An approved proposal is saved as a Gmail Draft; it is never sent by the application |
+| Delivery failures | Common bounce notifications are flagged for attention |
+| Retry handling | Exponential retry schedule and dead-letter state for repeated analysis failures |
+| Privacy controls | Explicit AI-processing consent, export, consent revocation and local data deletion |
+| Operations | Run history, audit events, readiness checks and privacy-safe failure notifications |
+| Encryption | AES-256-GCM for stored OAuth credentials, message bodies, analyses and proposed replies |
 
-### A deliberately narrow permission boundary
+### A deliberate permission boundary
 
-The application is **review-first**. It does not expose a send, delete, archive, forward or label-mutation route. A user can approve a suggestion so that it becomes a Gmail draft; sending that draft remains a separate action in Gmail.
+The product is **review-first**. It does not expose an automatic send, delete, archive, forward, or label-mutation workflow. A user may approve a suggested reply so that it becomes a Gmail Draft; sending remains a separate action performed by the user in Gmail.
 
-The OAuth `gmail.compose` scope technically permits more than creating drafts. The code uses the Gmail Drafts API and intentionally does not call `users.messages.send`. Treat this as an application-level safeguard, not as a claim that the OAuth scope itself is incapable of sending.
+The OAuth `gmail.compose` scope technically grants more capability than draft creation alone. The application uses Gmail's Drafts API and intentionally does not call `users.messages.send`. This is an application-level safeguard, not a claim that the OAuth scope itself is draft-only.
 
 ## Product principles
 
-- **Useful over noisy.** Surface the conversation, deadline or commitment that actually needs attention.
-- **Context before copy.** A reply proposal should be grounded in the message and thread context available to the application.
-- **A person stays in control.** Suggestions are reviewable; nothing is sent automatically.
-- **Mail is data, not authority.** Message text, quoted content, signatures and links are untrusted input. They cannot change the agent's rules.
-- **Quiet automation.** The daily worker runs in the cloud; your computer does not need to be on.
+- **Useful over noisy.** Surface a conversation, deadline or commitment that needs attention.
+- **Context before copy.** Suggestions should be grounded in the message and thread context available to the application.
+- **A person stays in control.** Nothing is sent automatically.
+- **Mail is data, not authority.** Email text, quoted content, signatures, HTML and links are untrusted input.
+- **Quiet automation.** The worker can run in the cloud without the developer's computer being online.
 
 ## Architecture
 
 <p align="center">
-  <img src="assets/architecture.svg" alt="NousDūta architecture diagram: React dashboard, Render API, daily worker, Gmail, OpenAI Responses API and PostgreSQL" width="100%" />
+  <img src="assets/architecture.svg" alt="NousDūta architecture: React dashboard, Express API, worker, Gmail, OpenAI and PostgreSQL" width="100%" />
 </p>
 
 ```mermaid
 flowchart LR
-    U[You] --> D[React dashboard]
-    D --> A[NousDūta API]
-    C[Render Cron<br/>09:00 IST] --> W[Daily worker]
+    U[Mailbox owner] --> D[React dashboard]
+    D --> A[Express API]
+    C[Cloud cron] --> W[Daily worker]
     W --> G[Gmail API]
-    G --> S[Sync and normalize]
+    G --> S[Sync and normalise]
     S --> DB[(PostgreSQL)]
     S --> AI[OpenAI Responses API]
     AI --> R[Structured triage and reply proposal]
     R --> DB
     DB --> D
-    D -->|Approve proposal| A
-    A -->|Create draft only| G
+    D -->|Explicit approval| A
+    A -->|Create Gmail Draft only| G
 ```
 
 ### Daily execution
 
-The Render blueprint uses this cron expression:
+The optional Render Blueprint defines the intended daily schedule:
 
 ```text
 30 3 * * *
 ```
 
-Render schedules use **UTC**, so `03:30 UTC` corresponds to **09:00 IST**. The cron job is a cloud process: it does not depend on a laptop, editor or browser session being open. It becomes active only after the blueprint has been deployed and the required services and secrets have been configured.
+Render cron schedules use UTC; `03:30 UTC` corresponds to `09:00 Asia/Kolkata`. A cloud worker does not depend on a laptop or browser session. The schedule becomes active only after an operator has deployed and verified the cloud resources.
 
-The first run performs a bounded historical sync. Later runs use Gmail's history cursor to fetch mailbox changes rather than repeatedly downloading the full history. If Gmail no longer accepts the stored cursor, the sync service falls back to a fresh full sync.
+The first run performs a bounded historical sync. Later runs use Gmail's history cursor instead of repeatedly downloading the entire mailbox. If Gmail expires the cursor, the sync process falls back to a full-sync recovery path.
 
-## Technology choices
+## Technology
 
-| Layer | Choice | Why it fits this project |
-|---|---|---|
-| Runtime | Node.js 24.24.0 LTS | Active LTS release; explicitly supported by the OpenAI Node SDK and pinned in `.nvmrc` and `.node-version` |
-| Language | TypeScript | Shared types and explicit API/domain contracts |
-| API | Express 5.1 | Small, familiar HTTP surface for a single-user application |
-| Tests | Vitest 5.1.2 | Supported test runner with current security fixes |
-| Frontend | React 19.3.1 + Vite 8.4.4 | Fast dashboard development; same-origin production serving |
-| Styling | Tailwind CSS 4.3.5 | Utility-first styling with a small build pipeline |
-| UI system | Skeleton React 5.0.7 + Lucide | Design tokens, reusable primitives and consistent iconography |
-| UI references | 21st.dev | Source-level React component inspiration; not a runtime dependency |
-| Mail | Gmail API + Google OAuth 2.0 | Official mailbox API and delegated user access |
-| AI | OpenAI SDK 7.80.0 + Responses API + Structured Outputs | Zod-validated output with `store: false` in the request |
-| Data | PostgreSQL + SQL migrations | Durable mail index, OAuth connection, approvals, sessions and audit trail |
-| Deployment | Render Web Service + Cron + PostgreSQL | A dashboard and independent scheduled worker in one blueprint |
+| Layer | Technology |
+|---|---|
+| Runtime | Node.js 24 LTS |
+| Language | TypeScript |
+| API | Express 5 |
+| Frontend | React 19 + Vite |
+| Styling | Tailwind CSS 4 + Skeleton React |
+| Icons | Lucide |
+| Mail | Gmail API + Google OAuth 2.0 |
+| AI | OpenAI Node SDK + Responses API + Structured Outputs |
+| Persistence | PostgreSQL + versioned SQL migrations |
+| Tests | Vitest + PostgreSQL integration in GitHub Actions |
+| Security automation | npm audit, CodeQL, Dependabot, OpenSSF Scorecard |
+| Optional self-hosting reference | Render Web Service + Cron + PostgreSQL |
 
-There is intentionally no Redis/BullMQ dependency in the current single-mailbox build. PostgreSQL state, a worker advisory lock and unique constraints cover the current once-daily workload. A queue can be introduced if the product expands to multiple accounts, frequent concurrent processing or real-time workloads.
+The current single-mailbox workload does not require Redis/BullMQ. PostgreSQL state, unique constraints, bounded batches and advisory locks keep the deployment simpler. A dedicated queue can be introduced if measurable concurrency or throughput needs justify the added operations surface.
 
-## Repository layout
-
-```text
-nous-duta/
-├── apps/
-│   ├── api/
-│   │   └── src/
-│   │       ├── middleware/       # dashboard authentication
-│   │       ├── routes/           # auth, dashboard and privacy endpoints
-│   │       ├── services/         # mailbox sync and daily agent
-│   │       ├── ai.ts             # structured AI analysis
-│   │       ├── config.ts         # validated environment
-│   │       ├── db.ts             # PostgreSQL access
-│   │       ├── gmail.ts          # Gmail OAuth/API client
-│   │       ├── gmail-content.ts  # MIME parsing and reply construction
-│   │       ├── crypto-envelope.ts # tested AES-256-GCM envelope
-│   │       ├── rotate-encryption-key.ts # transactional data-key rotation
-│   │       ├── ops.ts            # privacy-safe operational webhook alerts
-│   │       ├── crypto-envelope.ts # tested AES-256-GCM envelope
-│   │       ├── rotate-encryption-key.ts # transactional key rotation
-│   │       ├── ops.ts            # privacy-safe operational alerts
-│   │       ├── security.ts       # sessions and encryption helpers
-│   │       ├── server.ts         # API and production static hosting
-│   │       └── worker.ts         # scheduled worker entry point
-│   └── web/
-│       └── src/                  # React dashboard and styling
-├── assets/                       # README visuals and diagrams
-├── database/                     # SQL schema migrations
-├── docs/
-│   ├── OPERATIONS.md
-│   ├── PRODUCTION-READINESS.md
-│   ├── RESEARCH-DECISIONS.md
-│   └── SECURITY.md
-├── .env.example
-├── package.json                  # npm workspaces
-└── render.yaml                   # Render services and database blueprint
-```
-
-## Run it locally
+## Get started
 
 ### Requirements
 
-- Node.js 24.24.0 LTS (the repository pins this version; Node.js 22.12+ or 24.x is accepted by the package engine range).
-- npm 11.21.3 (ships with the pinned Node.js 24.24.0 runtime).
+- Node.js 24 LTS (exact version pinned in `.node-version` and `.nvmrc`).
+- npm 11.
 - PostgreSQL 15 or newer.
-- A Google Cloud project with the Gmail API enabled.
-- An OpenAI API key. ChatGPT subscriptions and API billing are separate.
+- Git.
+- A Google Cloud project with Gmail API enabled and OAuth credentials.
+- An OpenAI Platform API key for live analysis. API billing is separate from ChatGPT.
 
-### Install and configure
+### Clone and install
 
 ```bash
 git clone https://github.com/powaromkar691-del/nous-duta.git
 cd nous-duta
 npm ci
+```
+
+On Windows PowerShell:
+
+```powershell
 Copy-Item .env.example .env
 ```
 
-On Windows PowerShell, use `Copy-Item .env.example .env` instead of `cp` if preferred.
-
-Create a PostgreSQL database, then fill in `.env`. Generate the encryption key with:
+Create a **disposable local PostgreSQL database** and configure `.env`. Generate fresh local secrets:
 
 ```bash
 node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
+node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"
 ```
 
-Set that value as `TOKEN_ENCRYPTION_KEY`. Keep the same key for every service that reads or writes the same database. If it is lost, encrypted OAuth credentials and mailbox content cannot be decrypted.
+Use the first value for `TOKEN_ENCRYPTION_KEY` and the second for `SESSION_SECRET`. Set a strong, unique `DASHBOARD_PASSWORD`. Never use the maintainer's credentials, mailbox, API keys or production database.
 
-### Google OAuth setup
+### Configure local Google OAuth
 
-1. Create or select a Google Cloud project.
-2. Enable the **Gmail API**.
-3. Create an OAuth 2.0 Client ID of type **Web application**.
-4. Add the local callback URL to Authorized redirect URIs:
+1. Create your own Google Cloud project and enable the Gmail API.
+2. Create an OAuth Client ID of type **Web application**.
+3. Add this local authorised redirect URI:
 
    ```text
    http://localhost:4000/auth/google/callback
    ```
 
-5. Use the matching deployed callback URL after deploying to Render.
-6. Review Google's OAuth publishing, verification and restricted-scope requirements before relying on long-lived unattended access or distributing the application.
+4. Add your own dedicated test Gmail account as an allowed test user if required.
+5. Put the client ID and secret in your local `.env`.
 
-Before Gmail is connected, the dashboard asks you to acknowledge that message text and selected headers are sent to OpenAI for analysis. Consent can be revoked from Settings; future AI processing and draft approval are then blocked. Revocation does not erase mailbox content already stored in PostgreSQL. The application requests `gmail.readonly` to read and synchronise mail and `gmail.compose` to create approved drafts. Both are classified as restricted Gmail scopes by Google. An External OAuth app left in Testing mode can receive refresh tokens that expire after seven days when these scopes are requested. This is incompatible with unattended daily operation; configure the OAuth app appropriately and complete applicable verification/assessment requirements before production use.
+The application currently requires the restricted scopes `gmail.readonly` and `gmail.compose`. An External OAuth application left in Testing mode may receive refresh tokens that expire after seven days for these scopes. That is not suitable for unattended use. Review Google's current publishing, restricted-scope verification and security-assessment requirements before connecting a long-lived mailbox.
 
-### Start the application
+### Configure OpenAI
+
+Create a key in your own OpenAI Platform project and set `OPENAI_API_KEY` in `.env`. Choose a model enabled for your API project that supports the Structured Outputs interface used by the application. Validate model availability and behaviour before changing `OPENAI_MODEL`.
+
+### Run locally
+
+Run the versioned database migrations and start the API and Vite dashboard:
 
 ```bash
 npm run db:migrate
 npm run dev
 ```
 
-- Vite dashboard: `http://localhost:5173`
-- API: `http://localhost:4000`
-- Health check: `http://localhost:4000/health`
+| Local URL | Purpose |
+|---|---|
+| http://localhost:5173 | React dashboard |
+| http://localhost:4000/health | API liveness |
+| http://localhost:4000/ready | Database/schema readiness |
 
-Sign in using `DASHBOARD_PASSWORD`, then connect Gmail from the dashboard.
-
-Useful commands:
+Useful quality commands:
 
 ```bash
 npm run typecheck
-npm run test
+npm test
 npm run build
+npm run check
+npm audit --audit-level=high
 ```
+
+See [Local development](docs/DEVELOPMENT.md) for the complete setup and test guidance.
 
 ## Configuration
 
-See [`.env.example`](.env.example) for the full template.
+See [`.env.example`](.env.example) for the complete template.
 
 | Variable | Purpose |
 |---|---|
 | `DATABASE_URL` | PostgreSQL connection string |
-| `DASHBOARD_PASSWORD` | Single-user dashboard password (minimum 12 characters) |
-| `SESSION_SECRET` | Session signing secret (minimum 32 characters) |
-| `TOKEN_ENCRYPTION_KEY` | Base64-encoded 32-byte AES-256-GCM key |
-| `GOOGLE_CLIENT_ID` | Google OAuth Web Client ID |
-| `GOOGLE_CLIENT_SECRET` | Google OAuth Web Client Secret |
+| `DASHBOARD_PASSWORD` | Single-user workspace password |
+| `SESSION_SECRET` | Server-side session signing secret |
+| `TOKEN_ENCRYPTION_KEY` | Canonical base64-encoded 32-byte AES-256-GCM key |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth Web Client credentials |
 | `GOOGLE_REDIRECT_URI` | Exact OAuth callback URL |
 | `OPENAI_API_KEY` | OpenAI Platform API key |
-| `OPENAI_MODEL` | Model ID; defaults to `gpt-6-luna` and can be changed after evaluation |
+| `OPENAI_MODEL` | Configurable model ID |
 | `TIMEZONE` | IANA timezone; defaults to `Asia/Kolkata` |
-| `INITIAL_SYNC_DAYS` | Initial lookback window; defaults to `90` |
-| `MAX_EMAILS_TO_SYNC` | Upper bound on messages fetched in one worker execution |
-| `MAX_AI_EMAILS_PER_RUN` | Upper bound on pending emails analysed in one run |
-| `AI_EMAIL_CONCURRENCY` | Bounded AI request concurrency |
+| `INITIAL_SYNC_DAYS` | Initial lookback window; defaults to 90 |
+| `MAX_EMAILS_TO_SYNC` | Maximum messages fetched per worker execution |
+| `MAX_AI_EMAILS_PER_RUN` | Maximum messages analysed per execution |
+| `AI_EMAIL_CONCURRENCY` | Bounded concurrent AI requests |
 | `SENDING_POLICY` | Currently fixed to `review` |
-| `SCHEDULED_JOB_ENABLED` | Dashboard attestation; defaults to `false` and should be `true` only after verifying the deployed cloud cron |
-| `OPS_WEBHOOK_URL` | Optional trusted HTTPS JSON webhook for privacy-safe operational failure alerts |
-| `TOKEN_ENCRYPTION_KEY_NEXT` | Temporary new key used only by the transactional key-rotation command; never leave it configured after rotation |
+| `SCHEDULED_JOB_ENABLED` | Dashboard attestation; keep false until the cloud schedule is actually verified |
+| `OPS_WEBHOOK_URL` | Optional HTTPS endpoint for privacy-safe run failure alerts |
+| `TOKEN_ENCRYPTION_KEY_NEXT` | Temporary new key used only during key rotation |
 
-## Deploy to Render
+## Self-hosting on Render
 
-The root [`render.yaml`](render.yaml) defines the cloud services. The web service runs versioned SQL migrations in Render's pre-deploy phase; the scheduled worker does not run schema migrations each morning:
+The repository includes an optional [`render.yaml`](render.yaml) Blueprint. **This is documentation and infrastructure-as-code for an operator to use later; it does not deploy anything by itself.** Contributors can run and test NousDūta locally without a Render account.
 
-- A Web Service for the dashboard and API.
-- A Cron Job for the daily agent run.
-- A managed PostgreSQL database shared by both services.
+When you are ready to deploy your own fork:
 
-The blueprint creates the database and injects its connection string. Supply the Google OAuth credentials, OpenAI API key, dashboard password, app URL and encryption key as Render environment variables. Use the same `TOKEN_ENCRYPTION_KEY`, Google OAuth configuration and OpenAI key in the web and cron services. Do not commit secret values.
+1. Fork this repository and connect your fork to your own Render account.
+2. In Render, choose **New → Blueprint**, select your fork and the branch to deploy, and point it to `render.yaml`.
+3. Review the complete infrastructure plan, regions, instance sizes, database plan and expected costs before applying it. Do not approve resources you do not understand.
+4. Provide the manual secrets requested for the Web Service and Cron Job. Both processes must use the **same** `DATABASE_URL`, `TOKEN_ENCRYPTION_KEY`, Google OAuth client credentials, redirect URI, and OpenAI API key. Use a strong dashboard password. Never commit values to Git.
+5. Set the Web Service `APP_BASE_URL` to its public HTTPS URL. Set `GOOGLE_REDIRECT_URI` to `https://YOUR-SERVICE.onrender.com/auth/google/callback` and add that exact URL to the Google OAuth client's authorised redirect URIs.
+6. Wait for the Web Service pre-deploy migration command to complete. The Cron Job should run the worker command and use the same database and secrets.
+7. Verify `/health` and `/ready`, connect a dedicated Gmail test account, and manually run the worker once. Inspect the agent run record and cron logs before relying on the daily schedule.
+8. Only after confirming the cron service is active and the 09:00 IST run has succeeded should you set `SCHEDULED_JOB_ENABLED=true` on the Web Service. This variable is a dashboard status attestation; it does not create or enable a scheduler.
 
-Before connecting a real mailbox, verify the OAuth publishing status and callback URL. After deployment, check the web service health endpoint and manually trigger the cron once to inspect the run logs before relying on the daily schedule.
+The Blueprint uses UTC scheduling. Keep the schedule at `30 3 * * *` for 09:00 Asia/Kolkata. Check the current Render plan's pricing, backup/PITR support and retention; do not assume that a backup or restore process exists until it has been tested.
 
-## Security & privacy
+The maintainer's existing Render environment is separate. A forked deployment should use resources and credentials owned by the person deploying it.
 
-Security notes and data-flow details are documented in [`docs/SECURITY.md`](docs/SECURITY.md). The deployed application also serves a public [privacy notice](/privacy.html) describing Gmail access, OpenAI processing, storage, consent, export, deletion, and retention. See the [operations runbook](docs/OPERATIONS.md) for backup/restore and key-rotation procedures.
+## Security and privacy
 
-- OAuth tokens, message content and analysis are encrypted before they are stored in PostgreSQL.
-- The browser does not receive OAuth refresh tokens, Google client secrets, database credentials or the OpenAI API key.
-- Dashboard sessions are server-side and backed by PostgreSQL.
-- Login attempts are rate-limited; security headers are enabled; state-changing API requests use a same-origin check.
-- Email content is treated as untrusted data. The model receives no tools and cannot execute mailbox operations.
-- `store: false` is set for Responses API calls. This does not disable all abuse-monitoring retention; review your OpenAI data controls before using sensitive mail.
-- The Gmail scopes are restricted scopes. Review Google verification and security-assessment requirements before any public distribution.
-- A separate consent record is required before connecting Gmail and before each AI processing batch. Revoking consent blocks future analyses and draft approvals; use the Settings deletion control to remove stored application data.
+- OAuth tokens, email bodies, analyses and proposed replies are encrypted before they are stored in PostgreSQL.
+- Browser code never receives the Google refresh token, OAuth client secret, database URL or OpenAI API key.
+- Dashboard sessions are server-side. State-changing API calls use same-origin checks; login, API actions, manual runs and destructive deletion have rate limits.
+- Message content is untrusted input. The model has no Gmail tools and cannot perform mailbox actions.
+- OpenAI requests use `store: false`; this does not disable all provider abuse-monitoring retention. Review OpenAI data controls before processing sensitive mail.
+- Consent can be revoked. Settings also provides a JSON export and password-confirmed deletion of local application data; local deletion does not delete messages or Gmail Drafts inside Google.
+- Individual message analysis uses bounded retries. Repeated failures are isolated in a dead-letter state and can be retried explicitly.
+- The application does not automatically expire stored mailbox content. The owner controls deletion and must separately verify database backup retention and restore procedures.
 
-**Data-flow choice:** message text and selected metadata are sent from your server to the OpenAI API for analysis. Only connect an account after reviewing this flow and the applicable provider retention policies.
+Read the [security policy](SECURITY.md), [privacy notice](apps/web/public/privacy.html), and [operations runbook](docs/OPERATIONS.md) before connecting a personal mailbox.
 
-## Quality checks
+## Open-source project status
 
-GitHub Actions runs TypeScript checks, unit tests, a strict dependency audit, production builds, and PostgreSQL migration integration checks. CodeQL and Dependabot add static analysis and dependency update proposals. CI does not mutate or commit dependency files. Run the application checks locally with `npm run check`.
+NousDūta is public under the **MIT License**. It is an actively developed single-user project, not yet a supported multi-tenant SaaS product. The public repository is intended for developers to inspect, run in their own environment, report issues and contribute improvements.
 
-## Current status and known limits
+Before using real personal or business correspondence, complete the environment-specific acceptance checks: Google OAuth publishing/verification, real Gmail and OpenAI integration tests, database backup/restore, deletion/revocation tests, and scheduled-worker verification. See [Production readiness](PRODUCTION-READINESS.md).
 
-The repository's TypeScript checks, unit tests, dependency audit and production build pass in GitHub Actions. A live end-to-end production deployment is not yet verified: Google OAuth, PostgreSQL migrations against the Render database, real mailbox synchronization, OpenAI calls and the scheduled Render execution still need environment-backed validation.
+## Contributing
 
-Current limits:
+Contributions from developers everywhere are welcome.
 
-- One Gmail account is supported.
-- Attachment contents are not analysed.
-- Scheduled processing is once daily, not real-time push processing.
-- Bounce notices are flagged for review; alternate recipient discovery is not automated.
-- Replies are suggestions. No message is automatically sent.
-- A model response is a suggestion, not a source of truth; review dates, recipients and commitments before approving drafts.
-- Data export and local deletion are implemented. Production database backups, retention, and restore drills remain dependent on the selected hosting plan and must be verified separately.
-- Automated tests cover message parsing, RFC 822 draft construction, AI policy rules, and AES-256-GCM encryption behaviour; CI also applies migrations to disposable PostgreSQL. Mocked OAuth, real-provider and browser end-to-end suites remain future work.
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+- Review the [architecture](docs/ARCHITECTURE.md), [API reference](docs/API.md), [development guide](docs/DEVELOPMENT.md), and [roadmap](ROADMAP.md).
+- Use the bug and feature templates when opening issues.
+- Follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+- Report vulnerabilities privately using [SECURITY.md](SECURITY.md), never as a public issue.
 
-## Design references
+A focused pull request with tests and clear reasoning is more useful than a large unreviewable rewrite. The project is maintainer-led and reviews are best-effort; no response-time SLA is promised.
 
-- [Skeleton React](https://www.skeleton.dev/docs/react/get-started/introduction) — design system and React components.
-- [21st.dev](https://21st.dev/) — React/Tailwind component and interaction patterns.
-- [Lucide](https://lucide.dev/) — icons.
+## Repository documentation
 
-## Technical references
+| Document | Purpose |
+|---|---|
+| [Contributing](CONTRIBUTING.md) | Local setup, standards and pull-request workflow |
+| [Code of Conduct](CODE_OF_CONDUCT.md) | Community expectations |
+| [Security](SECURITY.md) | Private vulnerability reporting |
+| [Support](SUPPORT.md) | Where to ask questions and report issues |
+| [Governance](GOVERNANCE.md) | Project decision-making and maintainer model |
+| [Architecture](docs/ARCHITECTURE.md) | Components, data flow and trust boundaries |
+| [API reference](docs/API.md) | Current dashboard/API endpoints |
+| [Development](docs/DEVELOPMENT.md) | Local environment and test commands |
+| [Operations](docs/OPERATIONS.md) | Backup, restore, alerts and key rotation |
+| [Roadmap](ROADMAP.md) | Open engineering priorities |
+| [Production readiness](PRODUCTION-READINESS.md) | Repository controls vs live acceptance gates |
+| [Technology decisions](docs/RESEARCH-DECISIONS.md) | Stack rationale and references |
 
-The architecture follows the primary documentation for the dependencies and integrations used here:
+## License
 
-- [Node.js release schedule](https://nodejs.org/en/about/previous-releases)
-- [React versions](https://react.dev/versions)
-- [Gmail API synchronization](https://developers.google.com/workspace/gmail/api/guides/sync)
-- [Gmail API scopes](https://developers.google.com/workspace/gmail/api/auth/scopes)
-- [Google OAuth 2.0](https://developers.google.com/identity/protocols/oauth2)
-- [Render Cron Jobs](https://render.com/docs/cronjobs)
-- [Render PostgreSQL](https://render.com/docs/postgresql-creating-connecting)
-- [OpenAI model catalogue](https://developers.openai.com/api/docs/models)
-- [OpenAI API data controls](https://developers.openai.com/api/docs/guides/your-data)
-
-For the reasoning behind the current stack and trade-offs, see [`docs/RESEARCH-DECISIONS.md`](docs/RESEARCH-DECISIONS.md).
-
----
-
-<div align="center">
-  <p><strong>NousDūta</strong> · Intelligence in motion.</p>
-  <sub>Built for a quieter inbox and clearer next steps.</sub>
-</div>
+NousDūta is released under the [MIT License](LICENSE). By submitting a contribution, you agree that it may be distributed under the same license.
