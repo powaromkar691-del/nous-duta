@@ -2,6 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import type { PoolClient } from 'pg';
 import { runWithActiveAiConsent } from './ai-consent.js';
 
+vi.mock('./db.js', () => ({
+  pool: { connect: vi.fn() }
+}));
+
+
 function createClient(accepted: boolean) {
   const statements: string[] = [];
   const client = {
