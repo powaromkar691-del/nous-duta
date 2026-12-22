@@ -5,7 +5,7 @@ This runbook covers the controls that can be verified from the repository and th
 ## Runtime checks
 
 - `GET /health` is a liveness endpoint. It confirms that the Node process can answer.
-- `GET /ready` is a readiness endpoint. It confirms PostgreSQL is reachable and all required migrations (001–003) have been applied.
+- `GET /ready` is a readiness endpoint. It confirms PostgreSQL is reachable and all required migrations (001–004) have been applied.
 - Authenticated `GET /api/health-detail` reports Gmail connection state, initial-sync completion, most recent agent run, analysis queue depth, pending draft count, scheduler attestation, and review-only policy.
 - A failed readiness check should not be worked around by disabling the health check. Inspect the migration or database issue.
 
