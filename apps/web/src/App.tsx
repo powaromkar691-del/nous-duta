@@ -18,7 +18,7 @@ type Run = { id: string; status: string; trigger_type: string; started_at: strin
 type Email = { gmail_message_id: string; thread_id?: string; from_name: string | null; from_email: string | null; subject: string; received_at: string | null; category: string | null; priority: string | null; requires_reply: boolean; is_bounce: boolean; snippet?: string; body?: string; analysis?: { summary?: string; actionItems?: string[]; deadlines?: { item: string; date: string | null }[]; confidence?: number } | null };
 type Draft = { id: string; to_email: string; subject: string; body: string; status: string; created_at: string; from_name: string | null; from_email: string | null; original_subject: string };
 type ActivityItem = { id: number; action: string; entity_type: string | null; entity_id: string | null; details: Record<string, unknown>; created_at: string };
-type Settings = { connection: Dashboard['connection']; timezone: string; scheduledTime: string; cronUtc: string; sendingPolicy: string; initialSyncDays: number; maxAiEmailsPerRun: number; capabilities: Record<string, boolean> };
+type Settings = { connection: Dashboard['connection']; timezone: string; scheduledTime: string; cronUtc: string; sendingPolicy: string; initialSyncDays: number; maxAiEmailsPerRun: number; aiProcessingConsent: boolean; aiProcessingConsentAt: string | null; capabilities: Record<string, boolean> };
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
@@ -69,6 +69,8 @@ export default function App() {
   const [error, setError] = useState('');
   const [mobileNav, setMobileNav] = useState(false);
   const [search, setSearch] = useState('');
+  const [showConsent, setShowConsent] = useState(false);
+  const [consentChecked, setConsentChecked] = useState(false);
 
   const loadWorkspace = useCallback(async () => {
     const [summary, emailRows, draftRows, runRows, activityRows, settingsRow] = await Promise.all([
@@ -91,6 +93,30 @@ export default function App() {
 
   const notify = (text: string) => { setMessage(text); setError(''); window.setTimeout(() => setMessage(''), 4500); };
   const reportError = (reason: unknown) => { setError(reason instanceof Error ? reason.message : 'Something went wrong.'); setMessage(''); };
+
+  function openGmailConsent() {
+    setConsentChecked(false);
+    setShowConsent(true);
+  }
+  async function confirmGmailConsent() {
+    setBusy(true); setError('');
+    try {
+      await api('/api/auth/ai-consent', { method: 'POST', body: JSON.stringify({ accepted: true }) });
+      setShowConsent(false);
+      window.location.assign('/auth/google');
+    } catch (e) { reportError(e); }
+    finally { setBusy(false); }
+  }
+  async function revokeAiConsent() {
+    if (!window.confirm('Revoke permission for future AI email processing? Existing mailbox data already stored by NousDūta will remain until separately deleted.')) return;
+    setBusy(true); setError('');
+    try {
+      const result = await api<{ message: string }>('/api/auth/ai-consent/revoke', { method: 'POST' });
+      await loadWorkspace();
+      notify(result.message);
+    } catch (e) { reportError(e); }
+    finally { setBusy(false); }
+  }
 
   async function login(password: string) {
     setBusy(true); setError('');
@@ -154,7 +180,7 @@ export default function App() {
       <div className="sidebar-status">
         <div className="status-heading"><span className={`status-dot ${connected ? 'online' : ''}`} />{connected ? 'Gmail connected' : 'Gmail not connected'}</div>
         <p>{connected ? gmail?.email : 'Connect your mailbox to begin email analysis.'}</p>
-        {!connected && <Button variant="secondary" className="connect-small" onClick={() => window.location.assign('/auth/google')}>Connect Gmail <ArrowUpRight size={14} /></Button>}
+        {!connected && <Button variant="secondary" className="connect-small" onClick={() => openGmailConsent()}>Connect Gmail <ArrowUpRight size={14} /></Button>}
       </div>
       <div className="profile-row"><div className="avatar avatar-user">OP</div><div className="profile-text"><strong>Personal workspace</strong><span>Owner access</span></div><button className="btn-icon icon-button" title="Sign out" onClick={logout}><LogOut size={17} /></button></div>
     </aside>
@@ -166,15 +192,16 @@ export default function App() {
       </header>
       {(message || error) && <div className={`toast ${error ? 'toast-error' : ''}`}><span>{error || message}</span><button onClick={() => { setMessage(''); setError(''); }}><X size={15} /></button></div>}
 
-      {!connected && view !== 'settings' && <div className="connect-banner"><div className="banner-icon"><Mail size={20} /></div><div><strong>Connect your Gmail account to activate NousDūta</strong><p>Read-only analysis plus Gmail draft creation after your approval. Nothing is sent automatically.</p></div><Button onClick={() => window.location.assign('/auth/google')}>Connect Gmail <ArrowUpRight size={15} /></Button></div>}
+      {!connected && view !== 'settings' && <div className="connect-banner"><div className="banner-icon"><Mail size={20} /></div><div><strong>Connect your Gmail account to activate NousDūta</strong><p>Read-only analysis plus Gmail draft creation after your approval. Nothing is sent automatically.</p></div><Button onClick={() => openGmailConsent()}>Connect Gmail <ArrowUpRight size={15} /></Button></div>}
 
       {view === 'overview' && <DashboardView dashboard={dashboard} onNavigate={setView} onRefresh={refresh} onRun={runNow} busy={busy} />}
       {view === 'emails' && <EmailsView emails={filteredEmails} search={search} setSearch={setSearch} />}
       {view === 'drafts' && <DraftsView drafts={drafts} onApprove={approveDraft} onReject={rejectDraft} onSave={saveDraft} busy={busy} />}
       {view === 'activity' && <ActivityView runs={runs} activity={activity} />}
-      {view === 'settings' && <SettingsView settings={settings} onConnect={() => window.location.assign('/auth/google')} onRun={runNow} onRefresh={refresh} busy={busy} />}
+      {view === 'settings' && <SettingsView settings={settings} onConnect={openGmailConsent} onRevokeConsent={revokeAiConsent} onRun={runNow} onRefresh={refresh} busy={busy} />}
 
       <footer className="footer"><span>NousDūta · Private email intelligence</span><span><ShieldCheck size={13} /> Review-first mode is active</span></footer>
+      {showConsent && <GmailConsentModal checked={consentChecked} busy={busy} onCheckedChange={setConsentChecked} onCancel={() => setShowConsent(false)} onConfirm={confirmGmailConsent} />}
     </main>
   </div>;
 }
@@ -279,7 +306,7 @@ function ActivityView({ runs, activity }: { runs: Run[]; activity: ActivityItem[
   </section>;
 }
 
-function SettingsView({ settings, onConnect, onRun, onRefresh, busy }: { settings: Settings | null; onConnect: () => void; onRun: () => void; onRefresh: () => void; busy: boolean }) {
+function SettingsView({ settings, onConnect, onRevokeConsent, onRun, onRefresh, busy }: { settings: Settings | null; onConnect: () => void; onRevokeConsent: () => void; onRun: () => void; onRefresh: () => void; busy: boolean }) {
   const connected = Boolean(settings?.connection);
   return <section className="page-content"><div className="page-heading"><div><div className="eyebrow">CONFIGURATION</div><h1>Agent settings<span className="heading-period">.</span></h1><p>Mailbox connection, schedule and the guardrails that govern the agent.</p></div><Button variant="secondary" onClick={onRefresh} disabled={busy}><RefreshCw size={15} /> Refresh status</Button></div>
     <div className="settings-grid"><div className="panel setting-card"><div className="setting-icon"><Mail size={19} /></div><div className="setting-title"><h3>Gmail connection</h3><Badge tone={connected ? 'green' : 'orange'}>{connected ? 'Connected' : 'Not connected'}</Badge></div><p>{settings?.connection?.email || 'Connect a Google account to allow mailbox analysis and draft creation.'}</p><div className="setting-foot">{connected ? `Initial scan ${settings?.connection?.initial_sync_complete ? 'completed' : 'pending'} · Last sync ${formatDate(settings?.connection?.last_synced_at)}` : 'OAuth uses offline access so cloud runs can work while you are away.'}</div><Button variant="secondary" onClick={onConnect}>{connected ? 'Reconnect Gmail' : 'Connect Gmail'} <ArrowUpRight size={15} /></Button></div>
@@ -287,6 +314,32 @@ function SettingsView({ settings, onConnect, onRun, onRefresh, busy }: { setting
       <div className="panel setting-card"><div className="setting-icon"><ShieldCheck size={19} /></div><div className="setting-title"><h3>Approval and safety</h3><Badge tone="blue">Review-only</Badge></div><p>The agent prepares suggested replies, but every Gmail action that changes the mailbox requires your approval.</p><div className="capability-list"><span><CheckCircle2 size={15} /> Read and classify email</span><span><CheckCircle2 size={15} /> Create a Gmail draft after approval</span><span><X size={15} /> Send email automatically</span><span><X size={15} /> Delete, archive or forward messages</span></div></div>
       <div className="panel setting-card"><div className="setting-icon"><Sparkles size={19} /></div><div className="setting-title"><h3>Intelligence settings</h3><Badge>OpenAI</Badge></div><p>AI analyses email content for priority, summaries, actions, bounce notifications and reply suggestions.</p><div className="schedule-detail"><span>Historical scan window</span><b>{settings?.initialSyncDays ?? 90} days</b><span>Maximum AI messages per run</span><b>{settings?.maxAiEmailsPerRun ?? 250}</b><span>Sending policy</span><b>Approval required</b></div></div>
     </div>
-    <div className="privacy-callout"><ShieldCheck size={18} /><div><strong>Private data handling</strong><p>OAuth tokens and stored message bodies are encrypted by the application. Email content is sent to the configured AI provider for analysis. Review that provider's data retention settings and Google OAuth verification requirements before using this with a personal mailbox.</p></div></div>
+    <div className="panel setting-card consent-setting"><div className="setting-title"><h3>AI data processing consent</h3><Badge tone={settings?.aiProcessingConsent ? 'green' : 'orange'}>{settings?.aiProcessingConsent ? 'Active' : 'Not accepted'}</Badge></div><p>NousDūta sends message text and selected headers to OpenAI for classification, summarisation and reply suggestions. Revoking consent stops future AI processing, but does not erase content already stored in your database.</p><div className="setting-foot">{settings?.aiProcessingConsentAt ? `Accepted ${formatDate(settings.aiProcessingConsentAt)}` : 'Consent is required before Gmail can be connected.'}</div><div className="setting-actions">{!settings?.aiProcessingConsent ? <Button onClick={onConnect}>Review privacy notice</Button> : <Button variant="danger" onClick={onRevokeConsent} disabled={busy}>Revoke AI consent</Button>}</div></div>
+    <div className="privacy-callout"><ShieldCheck size={18} /><div><strong>Private data handling</strong><p>OAuth tokens and stored message bodies are encrypted by the application. OpenAI states API data is not used to train models by default; standard abuse-monitoring retention may still apply. Review provider data controls and Google OAuth restricted-scope requirements before connecting a personal mailbox.</p></div></div>
   </section>;
+}
+
+
+function GmailConsentModal({ checked, busy, onCheckedChange, onCancel, onConfirm }: {
+  checked: boolean; busy: boolean; onCheckedChange: (value: boolean) => void; onCancel: () => void; onConfirm: () => void;
+}) {
+  return <div className="consent-backdrop" role="presentation">
+    <section className="consent-modal" role="dialog" aria-modal="true" aria-labelledby="consent-title">
+      <div className="consent-icon"><ShieldCheck size={23} /></div>
+      <div className="eyebrow">BEFORE CONNECTING GMAIL</div>
+      <h2 id="consent-title">Your email stays yours. Here is what processing means.</h2>
+      <p>To classify messages, summarise conversations and prepare reply suggestions, NousDūta sends email text and selected headers from your mailbox to the OpenAI API.</p>
+      <p>OpenAI says API data is not used to train its models by default. Standard abuse-monitoring retention may still apply (typically up to 30 days). The app stores mailbox content and OAuth tokens encrypted in your PostgreSQL database.</p>
+      <p>NousDūta does not send replies automatically. Approved suggestions are saved to Gmail Drafts for you to review and send yourself.</p>
+      <a href="https://platform.openai.com/docs/guides/your-data" target="_blank" rel="noreferrer">Review OpenAI API data controls</a>
+      <label className="consent-check">
+        <input type="checkbox" checked={checked} onChange={(event) => onCheckedChange(event.target.checked)} />
+        <span>I understand that my email content and selected headers will be processed by OpenAI for this service.</span>
+      </label>
+      <div className="consent-buttons">
+        <Button variant="secondary" onClick={onCancel} disabled={busy}>Cancel</Button>
+        <Button onClick={onConfirm} disabled={!checked || busy}>{busy ? <LoaderCircle size={15} className="spin" /> : 'Accept and continue'} <ArrowUpRight size={15} /></Button>
+      </div>
+    </section>
+  </div>;
 }

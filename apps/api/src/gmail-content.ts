@@ -2,7 +2,8 @@ import type { gmail_v1 } from 'googleapis';
 
 export function decodeBase64Url(value?: string): string {
   if (!value) return '';
-  return Buffer.from(value.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+  const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+  return Buffer.from(normalized, 'base64').toString('utf8');
 }
 
 function stripHtml(html: string): string {
@@ -22,8 +23,16 @@ function stripHtml(html: string): string {
     .trim();
 }
 
-function collectParts(payload?: gmail_v1.Schema$MessagePart, output: { plain: string[]; html: string[] } = { plain: [], html: [] }) {
-  if (!payload) return output;
+function isAttachmentPart(part: gmail_v1.Schema$MessagePart): boolean {
+  const disposition = part.headers?.find((header) => header.name?.toLowerCase() === 'content-disposition')?.value ?? '';
+  return Boolean(part.filename) || /\battachment\b/i.test(disposition);
+}
+
+function collectParts(
+  payload?: gmail_v1.Schema$MessagePart,
+  output: { plain: string[]; html: string[] } = { plain: [], html: [] }
+) {
+  if (!payload || isAttachmentPart(payload)) return output;
   if (payload.body?.data) {
     const decoded = decodeBase64Url(payload.body.data);
     if (payload.mimeType === 'text/plain') output.plain.push(decoded);
@@ -56,21 +65,34 @@ export function isBounceMessage(from: string, subject: string): boolean {
 }
 
 export function sanitizeHeader(value: string): string {
-  return value.replace(/[\r\n]+/g, ' ').trim();
+  return value.replace(/[\r\n\u0000-\u001f\u007f]+/g, ' ').trim();
+}
+
+function encodeHeader(value: string): string {
+  const safe = sanitizeHeader(value);
+  if (/[^\x20-\x7E]/.test(safe)) {
+    return `=?UTF-8?B?${Buffer.from(safe, 'utf8').toString('base64')}?=`;
+  }
+  return safe;
 }
 
 export function makeReplyRaw(input: {
-  to: string; subject: string; body: string; threadId: string; messageIdHeader?: string | null; referencesHeader?: string | null;
+  to: string;
+  subject: string;
+  body: string;
+  messageIdHeader?: string | null;
+  referencesHeader?: string | null;
 }) {
+  const bodyBase64 = Buffer.from(input.body, 'utf8').toString('base64').replace(/.{1,76}/g, '$&\r\n').trimEnd();
   const headers = [
     `To: ${sanitizeHeader(input.to)}`,
-    `Subject: ${sanitizeHeader(input.subject)}`,
+    `Subject: ${encodeHeader(input.subject)}`,
     'MIME-Version: 1.0',
     'Content-Type: text/plain; charset="UTF-8"',
-    'Content-Transfer-Encoding: 8bit'
+    'Content-Transfer-Encoding: base64'
   ];
   if (input.messageIdHeader) headers.push(`In-Reply-To: ${sanitizeHeader(input.messageIdHeader)}`);
   const references = [input.referencesHeader, input.messageIdHeader].filter(Boolean).join(' ');
   if (references) headers.push(`References: ${sanitizeHeader(references)}`);
-  return Buffer.from(`${headers.join('\r\n')}\r\n\r\n${input.body}`, 'utf8').toString('base64url');
+  return Buffer.from(`${headers.join('\r\n')}\r\n\r\n${bodyBase64}`, 'utf8').toString('base64url');
 }

@@ -6,13 +6,13 @@
 
 | Area | Selected approach | Reasoning and trade-offs |
 |---|---|---|
-| Runtime | Node.js 26 LTS; local package range supports 22–26 | Node 26 is listed as Active LTS. It is the preferred production baseline; keep local compatibility broad enough for supported developer machines. |
+| Runtime | Node.js 24.24.0 LTS; package supports Node.js 22.12+ and 24.x | Node 24 is an Active LTS release and is explicitly supported by the current OpenAI Node SDK. Node 26 is not listed in that SDK's supported runtimes, so this project pins Node 24 for vendor compatibility. It is the preferred production baseline; keep local compatibility broad enough for supported developer machines. |
 | Language | TypeScript | Provides safer contracts across the API, worker and dashboard integration. |
 | API | Express 5 | Sufficient for a small, single-user API and static application host. A more opinionated framework would add little value at this scale. |
-| Frontend | React 19 + Vite | A focused dashboard with a small build chain. Production serves the compiled UI from the API origin to simplify cookie/session handling. |
-| Design | Tailwind CSS 4 + Skeleton React + Lucide | Skeleton provides a React component package and design system; Lucide provides a consistent icon family. 21st.dev is used as a component reference/source workflow, not a runtime package. |
+| Frontend | React 19.3.1 + Vite 8.4.4 | A focused dashboard with a small build chain. Production serves the compiled UI from the API origin to simplify cookie/session handling. |
+| Design | Tailwind CSS 4.3.5 + Skeleton React 5.0.7 + Lucide | Skeleton provides a React component package and design system; Lucide provides a consistent icon family. 21st.dev is used as a component reference/source workflow, not a runtime package. |
 | Email integration | Gmail API + server-side OAuth 2.0 | Official API for mailbox access, message synchronization and draft creation. Keep scope selection as narrow as the required workflow allows. |
-| AI interface | OpenAI Responses API | Current OpenAI guidance recommends Responses for new agent-style integrations. Use structured output, a configurable model ID and `store: false` for each analysis request. |
+| AI interface | OpenAI Node SDK 7.80.0 + Responses API + Structured Outputs | Use `responses.parse()` with `zodTextFormat()` so output is schema-validated, a configurable model ID and `store: false` for each analysis request. |
 | Default model | `gpt-6-luna` (configurable) | OpenAI positions Luna for small, repeatable, high-volume tasks such as triage. Evaluate against a representative anonymized message set before changing the default. |
 | Persistence | PostgreSQL + explicit SQL migrations | Keeps mailbox state, encrypted content, OAuth connection, cursor, proposals, sessions, run history and audit events in one durable store. |
 | Queue | No Redis/BullMQ in the first single-user release | One scheduled job per day can use PostgreSQL advisory locking, unique constraints and a bounded batch. Add a queue for higher concurrency, multi-account workloads, or near-real-time processing. |
@@ -45,6 +45,7 @@ For one account and one daily batch, Redis, a workflow engine, microservices, ve
 ## Primary references
 
 - Node.js release schedule: https://nodejs.org/en/about/previous-releases
+- Node.js 24.24.0 release: https://nodejs.org/en/download/archive/v24.24.0
 - React versions: https://react.dev/versions
 - Skeleton React introduction: https://www.skeleton.dev/docs/react/get-started/introduction
 - Skeleton React fundamentals: https://www.skeleton.dev/docs/react/get-started/fundamentals
@@ -56,5 +57,7 @@ For one account and one daily batch, Redis, a workflow engine, microservices, ve
 - Render Cron Jobs: https://render.com/docs/cronjobs
 - Render PostgreSQL: https://render.com/docs/postgresql-creating-connecting
 - OpenAI models: https://developers.openai.com/api/docs/models
+- OpenAI Structured Outputs: https://developers.openai.com/api/docs/guides/structured-outputs
+- OpenAI Node SDK: https://www.npmjs.com/package/openai
 - OpenAI Responses API: https://developers.openai.com/api/docs/guides/migrate-to-responses
 - OpenAI data controls: https://developers.openai.com/api/docs/guides/your-data

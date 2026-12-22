@@ -3,10 +3,8 @@ import { env } from './config.js';
 import { query } from './db.js';
 import { decrypt, encrypt } from './security.js';
 
+// Request only the Gmail permissions needed for mailbox reading and the approved-draft workflow.
 export const GMAIL_SCOPES = [
-  'openid',
-  'email',
-  'profile',
   'https://www.googleapis.com/auth/gmail.readonly',
   'https://www.googleapis.com/auth/gmail.compose'
 ];
@@ -16,7 +14,24 @@ export function createOAuthClient() {
 }
 
 export async function persistOAuthTokens(email: string, tokens: Record<string, unknown>, historyId?: string) {
-  const encrypted = encrypt(JSON.stringify(tokens));
+  const previous = await query<{ email: string; encrypted_tokens: string }>(
+    "SELECT email, encrypted_tokens FROM oauth_connections WHERE id='primary'"
+  );
+
+  let mergedTokens = tokens;
+  const existing = previous.rows[0];
+  if (existing?.email.toLowerCase() === email.toLowerCase()) {
+    const previousTokens = JSON.parse(decrypt(existing.encrypted_tokens)) as Record<string, unknown>;
+    // Google can omit refresh_token when an account has already granted consent.
+    // Preserve the existing refresh token for the same mailbox rather than breaking unattended runs.
+    mergedTokens = {
+      ...previousTokens,
+      ...tokens,
+      refresh_token: tokens.refresh_token ?? previousTokens.refresh_token
+    };
+  }
+
+  const encrypted = encrypt(JSON.stringify(mergedTokens));
   await query(
     `INSERT INTO oauth_connections (id,email,encrypted_tokens,history_id,connected_at,updated_at)
      VALUES ('primary',$1,$2,$3,NOW(),NOW())
@@ -34,6 +49,20 @@ export async function persistOAuthTokens(email: string, tokens: Record<string, u
   );
 }
 
+// Token refresh events are asynchronous. Track their writes so a short-lived cron process
+// cannot close its database pool before refreshed credentials are safely persisted.
+let tokenWriteQueue: Promise<void> = Promise.resolve();
+let tokenWriteError: Error | null = null;
+
+export async function flushOAuthTokenWrites() {
+  await tokenWriteQueue;
+  if (tokenWriteError) {
+    const error = tokenWriteError;
+    tokenWriteError = null;
+    throw error;
+  }
+}
+
 export async function getGmailClient(): Promise<gmail_v1.Gmail> {
   const result = await query<{ email: string; encrypted_tokens: string }>(
     "SELECT email, encrypted_tokens FROM oauth_connections WHERE id='primary'"
@@ -45,11 +74,21 @@ export async function getGmailClient(): Promise<gmail_v1.Gmail> {
   const auth = createOAuthClient();
   auth.setCredentials(credentials);
   auth.on('tokens', (newTokens) => {
-    credentials = { ...credentials, ...newTokens };
-    void query(
-      "UPDATE oauth_connections SET encrypted_tokens=$1, updated_at=NOW() WHERE id='primary'",
-      [encrypt(JSON.stringify(credentials))]
-    ).catch((error) => console.error('Could not persist refreshed Google OAuth token:', error));
+    credentials = {
+      ...credentials,
+      ...newTokens,
+      refresh_token: newTokens.refresh_token ?? credentials.refresh_token
+    };
+    const encrypted = encrypt(JSON.stringify(credentials));
+    tokenWriteQueue = tokenWriteQueue.then(async () => {
+      await query(
+        "UPDATE oauth_connections SET encrypted_tokens=$1, updated_at=NOW() WHERE id='primary'",
+        [encrypted]
+      );
+    }).catch((error: unknown) => {
+      tokenWriteError = error instanceof Error ? error : new Error('Could not persist refreshed Google OAuth credentials.');
+      console.error('Could not persist refreshed Google OAuth credentials.');
+    });
   });
   return google.gmail({ version: 'v1', auth });
 }

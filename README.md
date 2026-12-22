@@ -5,8 +5,9 @@
   <p><strong>A more considered way to manage your inbox.</strong></p>
   <p>It keeps track of important conversations, remembers what needs follow-up, and prepares replies with the right context — while you get on with your day.</p>
   <p>
+    <a href="https://github.com/powaromkar691-del/nous-duta/actions/workflows/ci.yml"><img src="https://github.com/powaromkar691-del/nous-duta/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
     <a href="https://github.com/powaromkar691-del/nous-duta"><img src="https://img.shields.io/badge/project-personal%20email%20agent-18243c?style=for-the-badge" alt="Personal email agent" /></a>
-    <img src="https://img.shields.io/badge/runtime-Node.js%2026-43853d?style=for-the-badge&logo=node.js&logoColor=white" alt="Node.js 26" />
+    <img src="https://img.shields.io/badge/runtime-Node.js%2024-43853d?style=for-the-badge&logo=node.js&logoColor=white" alt="Node.js 24 LTS" />
     <img src="https://img.shields.io/badge/TypeScript-5.x-3178c6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript" />
     <img src="https://img.shields.io/badge/policy-review%20before%20drafting-c08a3e?style=for-the-badge" alt="Review first" />
   </p>
@@ -92,15 +93,15 @@ The first run performs a bounded historical sync. Later runs use Gmail's history
 
 | Layer | Choice | Why it fits this project |
 |---|---|---|
-| Runtime | Node.js 26 LTS | Current Active LTS line; pinned in `.nvmrc` and `.node-version` |
+| Runtime | Node.js 24.24.0 LTS | Active LTS release; explicitly supported by the OpenAI Node SDK and pinned in `.nvmrc` and `.node-version` |
 | Language | TypeScript | Shared types and explicit API/domain contracts |
 | API | Express 5 | Small, familiar HTTP surface for a single-user application |
-| Frontend | React 19 + Vite | Fast dashboard development; same-origin production serving |
-| Styling | Tailwind CSS 4 | Utility-first styling with a small build pipeline |
-| UI system | Skeleton React + Lucide | Design tokens, reusable primitives and consistent iconography |
+| Frontend | React 19.3.1 + Vite 8.4.4 | Fast dashboard development; same-origin production serving |
+| Styling | Tailwind CSS 4.3.5 | Utility-first styling with a small build pipeline |
+| UI system | Skeleton React 5.0.7 + Lucide | Design tokens, reusable primitives and consistent iconography |
 | UI references | 21st.dev | Source-level React component inspiration; not a runtime dependency |
 | Mail | Gmail API + Google OAuth 2.0 | Official mailbox API and delegated user access |
-| AI | OpenAI Responses API | Structured message analysis with `store: false` in the request |
+| AI | OpenAI Responses API + Structured Outputs | Zod-validated output with `store: false` in the request |
 | Data | PostgreSQL + SQL migrations | Durable mail index, OAuth connection, approvals, sessions and audit trail |
 | Deployment | Render Web Service + Cron + PostgreSQL | A dashboard and independent scheduled worker in one blueprint |
 
@@ -140,7 +141,7 @@ nous-duta/
 
 ### Requirements
 
-- Node.js 26 LTS (the repository pins `26.15.1`; Node.js 22–26 is accepted by the package engine range).
+- Node.js 24.24.0 LTS (the repository pins this version; Node.js 22.12+ or 24.x is accepted by the package engine range).
 - npm (ships with Node.js).
 - PostgreSQL 15 or newer.
 - A Google Cloud project with the Gmail API enabled.
@@ -151,7 +152,7 @@ nous-duta/
 ```bash
 git clone https://github.com/powaromkar691-del/nous-duta.git
 cd nous-duta
-npm install
+npm install --include=dev
 cp .env.example .env
 ```
 
@@ -179,7 +180,7 @@ Set that value as `TOKEN_ENCRYPTION_KEY`. Keep the same key for every service th
 5. Use the matching deployed callback URL after deploying to Render.
 6. Review Google's OAuth publishing, verification and restricted-scope requirements before relying on long-lived unattended access or distributing the application.
 
-The application requests `gmail.readonly` to read and synchronise mail and `gmail.compose` to create approved drafts. Both are classified as restricted Gmail scopes by Google. An External OAuth app left in Testing mode can receive refresh tokens that expire after seven days when these scopes are requested. This is incompatible with unattended daily operation; configure the OAuth app appropriately and complete applicable verification/assessment requirements before production use.
+Before Gmail is connected, the dashboard asks you to acknowledge that message text and selected headers are sent to OpenAI for analysis. Consent can be revoked from Settings; future AI processing and draft approval are then blocked. Revocation does not erase mailbox content already stored in PostgreSQL. The application requests `gmail.readonly` to read and synchronise mail and `gmail.compose` to create approved drafts. Both are classified as restricted Gmail scopes by Google. An External OAuth app left in Testing mode can receive refresh tokens that expire after seven days when these scopes are requested. This is incompatible with unattended daily operation; configure the OAuth app appropriately and complete applicable verification/assessment requirements before production use.
 
 ### Start the application
 
@@ -226,7 +227,7 @@ See [`.env.example`](.env.example) for the full template.
 
 ## Deploy to Render
 
-The root [`render.yaml`](render.yaml) defines:
+The root [`render.yaml`](render.yaml) defines the cloud services. The web service runs versioned SQL migrations in Render's pre-deploy phase; the scheduled worker does not run schema migrations each morning:
 
 - A Web Service for the dashboard and API.
 - A Cron Job for the daily agent run.
@@ -247,8 +248,13 @@ Security notes and data-flow details are documented in [`docs/SECURITY.md`](docs
 - Email content is treated as untrusted data. The model receives no tools and cannot execute mailbox operations.
 - `store: false` is set for Responses API calls. This does not disable all abuse-monitoring retention; review your OpenAI data controls before using sensitive mail.
 - The Gmail scopes are restricted scopes. Review Google verification and security-assessment requirements before any public distribution.
+- A separate consent record is required before connecting Gmail and before each AI processing batch. Revoking consent blocks future analyses and draft approvals; it does not automatically delete previously stored mailbox records.
 
 **Data-flow choice:** message text and selected metadata are sent from your server to the OpenAI API for analysis. Only connect an account after reviewing this flow and the applicable provider retention policies.
+
+## Quality checks
+
+GitHub Actions runs TypeScript checks, the test suite and production builds on pushes and pull requests to `main`. The workflow also exports the generated npm lockfile as a short-lived artifact while the lockfile is being introduced. Run the same checks locally with `npm run check`.
 
 ## Current status and known limits
 

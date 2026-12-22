@@ -36,20 +36,28 @@ app.use(session({
   }
 }));
 
-// Same-origin guard for state-changing browser requests; SameSite cookies provide an additional CSRF barrier.
+// All browser writes must carry the exact origin of the served dashboard.
+// SameSite=Lax is an additional layer, not the only CSRF protection.
 app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
     const origin = req.get('origin');
-    if (origin && origin !== new URL(env.APP_BASE_URL).origin) {
-      res.status(403).json({ error: 'Cross-origin request blocked.' });
+    if (!origin || origin !== env.APP_ORIGIN) {
+      res.status(403).json({ error: 'Cross-origin or origin-less state-changing request blocked.' });
       return;
     }
   }
   next();
 });
 
-const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: 'draft-8', legacyHeaders: false });
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false
+});
 app.use('/api/auth/login', loginLimiter);
+
 app.get('/health', async (_req, res) => {
   try {
     await pool.query('SELECT 1');
@@ -72,7 +80,7 @@ app.use((req, res, next) => {
 });
 
 app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  console.error('Unhandled API error:', error);
+  console.error('Unhandled API error:', error instanceof Error ? error.message : 'Unknown error');
   if (res.headersSent) return;
   res.status(500).json({ error: 'An internal error occurred. Check the service logs for details.' });
 });

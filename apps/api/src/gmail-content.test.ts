@@ -12,6 +12,18 @@ describe('Gmail content helpers', () => {
     expect(extractBody({ mimeType: 'text/plain', body: { data: body } })).toBe('Hello from the inbox');
   });
 
+  it('does not ingest MIME attachment text as message body', () => {
+    const attached = Buffer.from('private attachment data').toString('base64url');
+    const body = Buffer.from('Message body').toString('base64url');
+    expect(extractBody({
+      mimeType: 'multipart/mixed',
+      parts: [
+        { mimeType: 'text/plain', body: { data: body } },
+        { mimeType: 'text/plain', filename: 'notes.txt', body: { data: attached } }
+      ]
+    })).toBe('Message body');
+  });
+
   it('parses sender display name and email address', () => {
     expect(parseAddress('Omkar Powar <omkar@example.com>')).toEqual({ name: 'Omkar Powar', email: 'omkar@example.com' });
   });
@@ -21,12 +33,18 @@ describe('Gmail content helpers', () => {
     expect(isBounceMessage('A colleague <person@example.com>', 'Project update')).toBe(false);
   });
 
-  it('creates a base64url reply with safe, single-line headers', () => {
-    const raw = makeReplyRaw({ to: 'person@example.com', subject: 'Re: Update\nBcc: attacker@example.com', body: 'Thanks.', threadId: 't1', messageIdHeader: '<msg@example.com>' });
+  it('creates an RFC 822 reply with safe headers and UTF-8 body encoding', () => {
+    const raw = makeReplyRaw({
+      to: 'person@example.com',
+      subject: 'Re: नमस्ते',
+      body: 'Thanks. नमस्ते',
+      messageIdHeader: '<msg@example.com>'
+    });
     const decoded = Buffer.from(raw, 'base64url').toString('utf8');
     expect(decoded).toContain('To: person@example.com');
-    expect(decoded).toContain('Subject: Re: Update Bcc: attacker@example.com');
+    expect(decoded).toContain('Subject: =?UTF-8?B?');
     expect(decoded).toContain('In-Reply-To: <msg@example.com>');
-    expect(decoded).toContain('\r\n\r\nThanks.');
+    const encodedBody = decoded.split('\r\n\r\n')[1].replace(/\r\n/g, '');
+    expect(Buffer.from(encodedBody, 'base64').toString('utf8')).toBe('Thanks. नमस्ते');
   });
 });
