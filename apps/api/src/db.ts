@@ -14,14 +14,24 @@ const databaseConfig = z.object({
 }).parse(process.env);
 
 const { Pool } = pg;
+const databaseUrl = new URL(databaseConfig.DATABASE_URL);
+const isExternalRenderDatabase = databaseUrl.hostname.endsWith('.render.com');
+
+// Render external URLs may include sslmode=require, which node-postgres can
+// translate into a non-verifying TLS option and use in place of the ssl object.
+// Remove URL-level SSL overrides and enforce certificate validation explicitly.
+if (isExternalRenderDatabase) {
+  for (const parameter of ['sslmode', 'ssl', 'sslcert', 'sslkey', 'sslrootcert']) {
+    databaseUrl.searchParams.delete(parameter);
+  }
+}
+
 export const pool = new Pool({
-  connectionString: databaseConfig.DATABASE_URL,
+  connectionString: isExternalRenderDatabase ? databaseUrl.toString() : databaseConfig.DATABASE_URL,
   max: 10,
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 10_000,
-  ssl: databaseConfig.DATABASE_URL.includes('render.com')
-    ? { rejectUnauthorized: true }
-    : undefined,
+  ssl: isExternalRenderDatabase ? { rejectUnauthorized: true } : undefined,
   application_name: 'nousduta'
 });
 
