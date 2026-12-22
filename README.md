@@ -108,7 +108,7 @@ The first run performs a bounded historical sync. Later runs use Gmail's history
 | AI | OpenAI Node SDK + Responses API + Structured Outputs |
 | Persistence | PostgreSQL + versioned SQL migrations |
 | Tests | Vitest + PostgreSQL integration in GitHub Actions |
-| Security automation | npm audit, CodeQL, Dependabot, OpenSSF Scorecard |
+| Security automation | npm audit, CodeQL and Dependabot |
 | Optional self-hosting reference | Render Web Service + Cron + PostgreSQL |
 
 The current single-mailbox workload does not require Redis/BullMQ. PostgreSQL state, unique constraints, bounded batches and advisory locks keep the deployment simpler. A dedicated queue can be introduced if measurable concurrency or throughput needs justify the added operations surface.
