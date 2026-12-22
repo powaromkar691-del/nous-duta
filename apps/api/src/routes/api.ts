@@ -221,7 +221,7 @@ apiRouter.post('/drafts/:id/approve', async (req, res) => {
     await query("UPDATE proposed_drafts SET status='failed',updated_at=NOW() WHERE id=$1 AND status='creating'", [draft.id]);
     await query(
       'INSERT INTO audit_logs (action,entity_type,entity_id,details) VALUES ($1,$2,$3,$4::jsonb)',
-      ['draft.approval_requires_reconciliation', 'draft', draft.id, JSON.stringify({ message: error instanceof Error ? error.message : 'Unknown error' })]
+      ['draft.approval_requires_reconciliation', 'draft', draft.id, JSON.stringify({ errorType: error instanceof Error ? error.name : 'UnknownError' })]
     );
     throw error;
   }
@@ -268,7 +268,7 @@ apiRouter.get('/settings', async (_req, res) => {
 
 apiRouter.post('/agent/run-now', async (_req, res) => {
   res.status(202).json({ accepted: true, message: 'A manual agent run has started on the application service.' });
-  void runAgent('manual').catch((error) => console.error('Manual agent run failed:', error));
+  void runAgent('manual').catch((error) => console.error('Manual agent run failed:', error instanceof Error ? error.name : 'UnknownError'));
 });
 
 apiRouter.get('/activity', async (_req, res) => {
