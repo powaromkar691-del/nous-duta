@@ -1,0 +1,23 @@
+{
+  "name": "nous-duta",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0 <27.0.0"
+  },
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "concurrently -k \"npm run dev -w @nousduta/api\" \"npm run dev -w @nousduta/web\"",
+    "build": "npm run build -w @nousduta/web && npm run build -w @nousduta/api",
+    "typecheck": "npm run typecheck -w @nousduta/api && npm run typecheck -w @nousduta/web",
+    "test": "npm run test -w @nousduta/api",
+    "db:migrate": "npm run db:migrate -w @nousduta/api"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
+}

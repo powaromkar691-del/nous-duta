@@ -1,0 +1,292 @@
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  Activity, AlertTriangle, ArrowDownRight, ArrowUpRight, Bell, Check, CheckCircle2,
+  ChevronDown, CircleHelp, Clock3, Cloud, Command, FilePenLine, Inbox, LayoutDashboard,
+  LoaderCircle, LogOut, Mail, Menu, RefreshCw, Search, Send, Settings2, ShieldCheck,
+  Sparkles, X, Zap
+} from 'lucide-react';
+
+type View = 'overview' | 'emails' | 'drafts' | 'activity' | 'settings';
+type Dashboard = {
+  stats: { total: number; urgent: number; high: number; awaiting: number; bounces: number; pendingDrafts: number };
+  connection: { email: string; last_synced_at: string | null; initial_sync_complete: boolean } | null;
+  runs: Run[];
+  recentEmails: Email[];
+  schedule: { time: string; timezone: string; cronUtc: string; enabled: boolean };
+};
+type Run = { id: string; status: string; trigger_type: string; started_at: string; completed_at: string | null; synced_count: number; analyzed_count: number; drafts_created: number; error_message?: string | null };
+type Email = { gmail_message_id: string; thread_id?: string; from_name: string | null; from_email: string | null; subject: string; received_at: string | null; category: string | null; priority: string | null; requires_reply: boolean; is_bounce: boolean; snippet?: string; body?: string; analysis?: { summary?: string; actionItems?: string[]; deadlines?: { item: string; date: string | null }[]; confidence?: number } | null };
+type Draft = { id: string; to_email: string; subject: string; body: string; status: string; created_at: string; from_name: string | null; from_email: string | null; original_subject: string };
+type ActivityItem = { id: number; action: string; entity_type: string | null; entity_id: string | null; details: Record<string, unknown>; created_at: string };
+type Settings = { connection: Dashboard['connection']; timezone: string; scheduledTime: string; cronUtc: string; sendingPolicy: string; initialSyncDays: number; maxAiEmailsPerRun: number; capabilities: Record<string, boolean> };
+
+async function api<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, {
+    ...init,
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) }
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+  return payload as T;
+}
+
+const nav: { id: View; label: string; icon: typeof LayoutDashboard; hint?: string }[] = [
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'emails', label: 'Email intelligence', icon: Inbox },
+  { id: 'drafts', label: 'Draft approvals', icon: FilePenLine },
+  { id: 'activity', label: 'Agent activity', icon: Activity },
+  { id: 'settings', label: 'Settings', icon: Settings2 }
+];
+
+function formatDate(value?: string | null) {
+  if (!value) return '—';
+  return new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
+}
+function initials(value?: string | null) {
+  return (value || 'Mail').split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map((x) => x[0]?.toUpperCase()).join('') || 'M';
+}
+function Badge({ children, tone = 'neutral' }: { children: ReactNode; tone?: string }) {
+  return <span className={`badge badge-${tone}`}>{children}</span>;
+}
+function Button({ children, onClick, variant = 'primary', disabled = false, className = '' }: { children: ReactNode; onClick?: () => void; variant?: 'primary' | 'secondary' | 'ghost' | 'danger'; disabled?: boolean; className?: string }) {
+  return <button className={`btn btn-sm button button-${variant} ${className}`} disabled={disabled} onClick={onClick}>{children}</button>;
+}
+
+export default function App() {
+  const [authenticated, setAuthenticated] = useState<boolean | null>(null);
+  const [gmail, setGmail] = useState<Dashboard['connection']>(null);
+  const [view, setView] = useState<View>('overview');
+  const [dashboard, setDashboard] = useState<Dashboard | null>(null);
+  const [emails, setEmails] = useState<Email[]>([]);
+  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [runs, setRuns] = useState<Run[]>([]);
+  const [activity, setActivity] = useState<ActivityItem[]>([]);
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [mobileNav, setMobileNav] = useState(false);
+  const [search, setSearch] = useState('');
+
+  const loadWorkspace = useCallback(async () => {
+    const [summary, emailRows, draftRows, runRows, activityRows, settingsRow] = await Promise.all([
+      api<Dashboard>('/api/dashboard'), api<Email[]>('/api/emails?limit=100'), api<Draft[]>('/api/drafts'),
+      api<Run[]>('/api/runs'), api<ActivityItem[]>('/api/activity'), api<Settings>('/api/settings')
+    ]);
+    setDashboard(summary); setGmail(summary.connection); setEmails(emailRows); setDrafts(draftRows);
+    setRuns(runRows); setActivity(activityRows); setSettings(settingsRow);
+  }, []);
+
+  useEffect(() => {
+    api<{ authenticated: boolean; gmail: Dashboard['connection'] }>('/api/auth/status')
+      .then(async (status) => {
+        setAuthenticated(status.authenticated); setGmail(status.gmail);
+        if (status.authenticated) await loadWorkspace();
+      })
+      .catch(() => setAuthenticated(false))
+      .finally(() => setLoading(false));
+  }, [loadWorkspace]);
+
+  const notify = (text: string) => { setMessage(text); setError(''); window.setTimeout(() => setMessage(''), 4500); };
+  const reportError = (reason: unknown) => { setError(reason instanceof Error ? reason.message : 'Something went wrong.'); setMessage(''); };
+
+  async function login(password: string) {
+    setBusy(true); setError('');
+    try { await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ password }) }); setAuthenticated(true); await loadWorkspace(); }
+    catch (e) { reportError(e); }
+    finally { setBusy(false); }
+  }
+  async function logout() {
+    await api('/api/auth/logout', { method: 'POST' }); setAuthenticated(false); setDashboard(null);
+  }
+  async function refresh() {
+    setBusy(true); setError('');
+    try { await loadWorkspace(); notify('Workspace refreshed.'); } catch (e) { reportError(e); }
+    finally { setBusy(false); }
+  }
+  async function runNow() {
+    setBusy(true); setError('');
+    try { const result = await api<{ message: string }>('/api/agent/run-now', { method: 'POST' }); notify(result.message); }
+    catch (e) { reportError(e); }
+    finally { setBusy(false); }
+  }
+  async function approveDraft(id: string) {
+    setBusy(true); setError('');
+    try { const result = await api<{ message: string }>(`/api/drafts/${id}/approve`, { method: 'POST' }); notify(result.message); await loadWorkspace(); }
+    catch (e) { reportError(e); }
+    finally { setBusy(false); }
+  }
+  async function rejectDraft(id: string) {
+    setBusy(true); setError('');
+    try { await api(`/api/drafts/${id}/reject`, { method: 'POST' }); notify('Draft rejected.'); await loadWorkspace(); }
+    catch (e) { reportError(e); }
+    finally { setBusy(false); }
+  }
+  async function saveDraft(id: string, body: string) {
+    await api(`/api/drafts/${id}`, { method: 'PUT', body: JSON.stringify({ body }) });
+    notify('Draft changes saved.'); await loadWorkspace();
+  }
+
+  const filteredEmails = useMemo(() => {
+    const query = search.toLowerCase().trim();
+    return emails.filter((email) => !query || `${email.subject} ${email.from_name} ${email.from_email} ${email.analysis?.summary}`.toLowerCase().includes(query));
+  }, [emails, search]);
+
+  if (loading || authenticated === null) return <div className="boot-screen"><div className="brand-mark"><Sparkles size={22} /></div><span>Loading NousDūta</span><LoaderCircle className="spin" size={18} /></div>;
+  if (!authenticated) return <Login onLogin={login} busy={busy} error={error} />;
+
+  const connected = Boolean(gmail);
+  const activeItem = nav.find((item) => item.id === view);
+
+  return <div className="app-shell">
+    <aside className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`}>
+      <div className="brand"><div className="brand-mark"><Sparkles size={19} /></div><div><strong>NousDūta</strong><span>PERSONAL AGENT</span></div><button className="btn-icon icon-button sidebar-close" onClick={() => setMobileNav(false)}><X size={18} /></button></div>
+      <div className="workspace-label">WORKSPACE</div>
+      <nav className="side-nav">{nav.map((item) => {
+        const Icon = item.icon;
+        return <button key={item.id} onClick={() => { setView(item.id); setMobileNav(false); }} className={`nav-link ${view === item.id ? 'active' : ''}`}>
+          <Icon size={18} strokeWidth={1.8} /><span>{item.label}</span>{item.id === 'drafts' && drafts.filter((d) => d.status === 'pending').length > 0 && <i>{drafts.filter((d) => d.status === 'pending').length}</i>}
+        </button>;
+      })}</nav>
+      <div className="sidebar-spacer" />
+      <div className="sidebar-status">
+        <div className="status-heading"><span className={`status-dot ${connected ? 'online' : ''}`} />{connected ? 'Gmail connected' : 'Gmail not connected'}</div>
+        <p>{connected ? gmail?.email : 'Connect your mailbox to begin email analysis.'}</p>
+        {!connected && <Button variant="secondary" className="connect-small" onClick={() => window.location.assign('/auth/google')}>Connect Gmail <ArrowUpRight size={14} /></Button>}
+      </div>
+      <div className="profile-row"><div className="avatar avatar-user">OP</div><div className="profile-text"><strong>Personal workspace</strong><span>Owner access</span></div><button className="btn-icon icon-button" title="Sign out" onClick={logout}><LogOut size={17} /></button></div>
+    </aside>
+
+    <main className="main-area">
+      <header className="topbar">
+        <div className="topbar-left"><button className="btn-icon icon-button menu-button" onClick={() => setMobileNav(true)}><Menu size={20} /></button><div className="breadcrumb">Workspace <span>/</span> <strong>{activeItem?.label}</strong></div></div>
+        <div className="topbar-actions"><div className="schedule-pill"><span className="status-dot online" /><span>Daily run</span><b>09:00 IST</b></div><button className="btn-icon icon-button" title="Refresh" onClick={refresh} disabled={busy}><RefreshCw size={17} className={busy ? 'spin' : ''} /></button><div className="avatar avatar-user top-avatar">OP</div></div>
+      </header>
+      {(message || error) && <div className={`toast ${error ? 'toast-error' : ''}`}><span>{error || message}</span><button onClick={() => { setMessage(''); setError(''); }}><X size={15} /></button></div>}
+
+      {!connected && view !== 'settings' && <div className="connect-banner"><div className="banner-icon"><Mail size={20} /></div><div><strong>Connect your Gmail account to activate NousDūta</strong><p>Read-only analysis plus Gmail draft creation after your approval. Nothing is sent automatically.</p></div><Button onClick={() => window.location.assign('/auth/google')}>Connect Gmail <ArrowUpRight size={15} /></Button></div>}
+
+      {view === 'overview' && <DashboardView dashboard={dashboard} onNavigate={setView} onRefresh={refresh} onRun={runNow} busy={busy} />}
+      {view === 'emails' && <EmailsView emails={filteredEmails} search={search} setSearch={setSearch} />}
+      {view === 'drafts' && <DraftsView drafts={drafts} onApprove={approveDraft} onReject={rejectDraft} onSave={saveDraft} busy={busy} />}
+      {view === 'activity' && <ActivityView runs={runs} activity={activity} />}
+      {view === 'settings' && <SettingsView settings={settings} onConnect={() => window.location.assign('/auth/google')} onRun={runNow} onRefresh={refresh} busy={busy} />}
+
+      <footer className="footer"><span>NousDūta · Private email intelligence</span><span><ShieldCheck size={13} /> Review-first mode is active</span></footer>
+    </main>
+  </div>;
+}
+
+function Login({ onLogin, busy, error }: { onLogin: (password: string) => void; busy: boolean; error: string }) {
+  const [password, setPassword] = useState('');
+  return <div className="login-screen"><div className="login-glow glow-one" /><div className="login-glow glow-two" /><div className="login-card">
+    <div className="brand-mark login-mark"><Sparkles size={22} /></div><div className="eyebrow">YOUR PRIVATE EMAIL COMMAND CENTER</div><h1>Inbox clarity,<br /><span>without the busywork.</span></h1><p className="login-copy">Sign in to your personal NousDūta workspace. Your Gmail connection and agent controls are protected.</p>
+    <form onSubmit={(e) => { e.preventDefault(); onLogin(password); }}><label htmlFor="password">Workspace password</label><input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter your workspace password" autoComplete="current-password" required /><button className="button button-primary login-submit" disabled={busy || !password}>{busy ? <LoaderCircle className="spin" size={17} /> : 'Open workspace'} <ArrowUpRight size={16} /></button></form>
+    {error && <div className="login-error"><AlertTriangle size={15} />{error}</div>}
+    <div className="login-foot"><ShieldCheck size={14} /> Single-user access · Encrypted OAuth tokens</div>
+  </div><div className="login-wordmark">NOUSDŪTA <span>PERSONAL AGENT</span></div></div>;
+}
+
+function DashboardView({ dashboard, onNavigate, onRefresh, onRun, busy }: { dashboard: Dashboard | null; onNavigate: (view: View) => void; onRefresh: () => void; onRun: () => void; busy: boolean }) {
+  const stats = dashboard?.stats;
+  const needsSetup = !dashboard?.connection;
+  const recentRuns = dashboard?.runs ?? [];
+  return <section className="page-content">
+    <div className="page-heading"><div><div className="eyebrow">{new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date()).toUpperCase()} · YOUR DAILY BRIEFING</div><h1>Good morning<span className="heading-period">.</span></h1><p>Your mailbox, distilled into what matters.</p></div><div className="heading-actions"><Button variant="secondary" onClick={onRefresh} disabled={busy}><RefreshCw size={15} /> Refresh</Button><Button onClick={onRun} disabled={busy || needsSetup}><Zap size={15} /> Run agent now</Button></div></div>
+    <div className="hero-panel"><div className="hero-copy"><div className="hero-kicker"><span className="hero-spark"><Sparkles size={13} /></span> YOUR EMAIL, UNDER CONTROL</div><h2>Less inbox. <em>More focus.</em></h2><p>NousDūta scans your mailbox, surfaces important conversations, finds next actions and prepares thoughtful replies for your approval.</p><div className="hero-meta"><span><Clock3 size={14} /> Next run at 09:00 IST</span><span><ShieldCheck size={14} /> Never sends without approval</span></div></div><div className="hero-visual"><div className="orbit orbit-a" /><div className="orbit orbit-b" /><div className="hero-core"><Sparkles size={34} /></div><div className="float-card float-card-top"><span className="float-dot" /><div><b>Inbox intelligence</b><small>Continuous context</small></div><CheckCircle2 size={17} /></div><div className="float-card float-card-bottom"><span className="mini-icon"><FilePenLine size={16} /></span><div><b>Reply ready</b><small>Waiting for your review</small></div></div></div></div>
+    <div className="section-head"><div><h2>Mailbox pulse</h2><p>Overview of your latest email activity</p></div><span className="muted-label">LAST 90 DAYS · INITIAL SYNC</span></div>
+    <div className="stats-grid">
+      <StatCard label="Emails indexed" value={stats?.total ?? 0} note="Across mailbox folders" icon={Mail} tone="purple" />
+      <StatCard label="Urgent attention" value={stats?.urgent ?? 0} note="Time-sensitive messages" icon={AlertTriangle} tone="orange" />
+      <StatCard label="Need a reply" value={stats?.awaiting ?? 0} note="Conversations to review" icon={Send} tone="blue" />
+      <StatCard label="Drafts awaiting" value={stats?.pendingDrafts ?? 0} note="Approve or reject" icon={FilePenLine} tone="green" />
+    </div>
+    <div className="content-grid">
+      <div className="panel recent-panel"><div className="panel-heading"><div><h3>Recent conversations</h3><p>What has recently landed in your mailbox</p></div><button className="text-link" onClick={() => onNavigate('emails')}>View all <ArrowUpRight size={14} /></button></div>
+        {dashboard?.recentEmails?.length ? <div className="recent-list">{dashboard.recentEmails.map((email) => <EmailRow key={email.gmail_message_id} email={email} />)}</div> : <EmptyState icon={Inbox} title="Your inbox is waiting" detail="Connect Gmail and run the first scan to see your email intelligence here." />}
+      </div>
+      <div className="panel agent-panel"><div className="panel-heading"><div><h3>Agent status</h3><p>Cloud automation health</p></div><Badge tone={dashboard?.schedule.enabled ? 'green' : 'neutral'}>{dashboard?.schedule.enabled ? 'Cloud schedule' : 'Local preview'}</Badge></div>
+        <div className="agent-status-main"><div className="agent-status-icon"><Cloud size={22} /></div><div><strong>{dashboard?.schedule.enabled ? 'Automation configured' : 'Deployment required'}</strong><span>{dashboard?.schedule.enabled ? 'Worker scheduled independently of your PC' : 'The daily job activates after cloud deployment'}</span></div></div>
+        <div className="agent-detail"><span>Daily execution</span><b>09:00 AM IST</b></div><div className="agent-detail"><span>Sending policy</span><Badge tone="blue">Review required</Badge></div><div className="agent-detail"><span>Latest run</span><b>{recentRuns[0] ? formatDate(recentRuns[0].started_at) : 'Not run yet'}</b></div>
+        <div className="agent-note"><ShieldCheck size={16} /><span>Messages are analysed and drafts are prepared. The agent cannot send, delete or forward emails.</span></div><button className="panel-bottom-link" onClick={() => onNavigate('settings')}>Manage agent settings <ArrowUpRight size={14} /></button>
+      </div>
+    </div>
+    <div className="panel runs-panel"><div className="panel-heading"><div><h3>Execution history</h3><p>Recent cloud agent runs</p></div><button className="text-link" onClick={() => onNavigate('activity')}>See activity <ArrowUpRight size={14} /></button></div>
+      {recentRuns.length ? <div className="runs-table"><div className="runs-header"><span>RUN</span><span>STARTED</span><span>EMAILS SYNCED</span><span>ANALYSED</span><span>STATUS</span></div>{recentRuns.slice(0, 4).map((run) => <div className="runs-row" key={run.id}><span className="run-name"><span className="run-dot" />{run.trigger_type === 'manual' ? 'Manual run' : 'Daily run'}</span><span>{formatDate(run.started_at)}</span><span>{run.synced_count}</span><span>{run.analyzed_count}</span><span><Badge tone={run.status === 'succeeded' ? 'green' : run.status === 'failed' ? 'red' : 'neutral'}>{run.status}</Badge></span></div>)}</div> : <div className="empty-inline">No executions recorded yet. Your first run will appear here.</div>}
+    </div>
+  </section>;
+}
+
+function StatCard({ label, value, note, icon: Icon, tone }: { label: string; value: number; note: string; icon: typeof Mail; tone: string }) {
+  return <div className="stat-card"><div className={`stat-icon ${tone}`}><Icon size={18} /></div><div className="stat-label">{label}</div><div className="stat-value">{value.toLocaleString('en-IN')}</div><div className="stat-note">{note}</div></div>;
+}
+function EmailRow({ email }: { email: Email }) {
+  const tone = email.priority === 'urgent' ? 'red' : email.priority === 'high' ? 'orange' : 'neutral';
+  return <div className="email-row"><div className="avatar">{initials(email.from_name || email.from_email)}</div><div className="email-main"><div className="email-topline"><strong>{email.from_name || email.from_email || 'Unknown sender'}</strong><span>{formatDate(email.received_at)}</span></div><div className="email-subject">{email.subject}</div><div className="email-summary">{email.analysis?.summary || email.snippet || 'Awaiting analysis'}</div><div className="email-tags">{email.category && <Badge>{email.category}</Badge>}{email.priority && <Badge tone={tone}>{email.priority}</Badge>}{email.requires_reply && <Badge tone="blue">Reply needed</Badge>}{email.is_bounce && <Badge tone="red">Bounce</Badge>}</div></div></div>;
+}
+function EmptyState({ icon: Icon, title, detail }: { icon: typeof Inbox; title: string; detail: string }) {
+  return <div className="empty-state"><div><Icon size={23} /></div><strong>{title}</strong><p>{detail}</p></div>;
+}
+
+function EmailsView({ emails, search, setSearch }: { emails: Email[]; search: string; setSearch: (value: string) => void }) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const [selectedDetail, setSelectedDetail] = useState<Email | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  useEffect(() => {
+    if (!selected) { setSelectedDetail(null); return; }
+    setDetailLoading(true);
+    api<Email>(`/api/emails/${encodeURIComponent(selected)}`)
+      .then(setSelectedDetail).catch(() => setSelectedDetail(null)).finally(() => setDetailLoading(false));
+  }, [selected]);
+  const selectedEmail = selectedDetail ?? emails.find((email) => email.gmail_message_id === selected);
+  return <section className="page-content"><div className="page-heading"><div><div className="eyebrow">MAILBOX INTELLIGENCE</div><h1>Email intelligence<span className="heading-period">.</span></h1><p>Prioritised conversations, summaries and next actions.</p></div><div className="result-count">{emails.length} messages indexed</div></div>
+    <div className="toolbar"><div className="search-field"><Search size={16} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search sender, subject or summary..." /></div><Badge tone="blue">Read and analyse only</Badge></div>
+    <div className="panel email-browser"><div className="list-header"><span>CONVERSATION</span><span>CLASSIFICATION</span><span>RECEIVED</span></div>
+      {emails.length ? emails.map((email) => <button className={`browser-row ${selected === email.gmail_message_id ? 'selected' : ''}`} key={email.gmail_message_id} onClick={() => setSelected(selected === email.gmail_message_id ? null : email.gmail_message_id)}>
+        <div className="browser-sender"><div className="avatar">{initials(email.from_name || email.from_email)}</div><div><strong>{email.from_name || email.from_email || 'Unknown sender'}</strong><span>{email.subject}</span><small>{email.analysis?.summary || email.snippet || 'Not analysed yet'}</small></div></div>
+        <div className="browser-class"><Badge>{email.category || 'pending'}</Badge><Badge tone={email.priority === 'urgent' ? 'red' : email.priority === 'high' ? 'orange' : 'neutral'}>{email.priority || 'unranked'}</Badge>{email.requires_reply && <Badge tone="blue">Reply needed</Badge>}</div>
+        <div className="browser-date">{formatDate(email.received_at)}</div>
+      </button>) : <EmptyState icon={Mail} title="No matching emails" detail="Try a different search or connect Gmail to synchronise your mailbox." />}
+    </div>
+    {selectedEmail && <div className="panel email-detail"><div className="panel-heading"><div><div className="eyebrow">MESSAGE DETAIL</div><h3>{selectedEmail.subject}</h3><p>From {selectedEmail.from_email || 'unknown sender'} · {formatDate(selectedEmail.received_at)}</p></div><button className="btn-icon icon-button" onClick={() => setSelected(null)}><X size={17} /></button></div><div className="detail-summary"><strong>AI summary</strong><p>{selectedEmail.analysis?.summary || 'No summary available yet.'}</p></div><div className="detail-body">{detailLoading ? 'Loading message content…' : selectedEmail.body || selectedEmail.snippet || 'Message content unavailable.'}</div>{Boolean(selectedEmail.analysis?.actionItems?.length || selectedEmail.analysis?.deadlines?.length) && <div className="detail-actions">{Boolean(selectedEmail.analysis?.actionItems?.length) && <><strong>Action items</strong>{selectedEmail.analysis?.actionItems?.map((item, index) => <p key={`a-${index}`}><CheckCircle2 size={15} />{item}</p>)}</>}{Boolean(selectedEmail.analysis?.deadlines?.length) && <><strong className="deadline-heading">Explicit deadlines</strong>{selectedEmail.analysis?.deadlines?.map((item, index) => <p key={`d-${index}`}><Clock3 size={15} />{item.item} {item.date ? `— ${item.date}` : '— date not explicit'}</p>)}</>}</div>}</div>}
+  </section>;
+}
+
+function DraftsView({ drafts, onApprove, onReject, onSave, busy }: { drafts: Draft[]; onApprove: (id: string) => void; onReject: (id: string) => void; onSave: (id: string, body: string) => Promise<void>; busy: boolean }) {
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const pending = drafts.filter((draft) => draft.status === 'pending');
+  const completed = drafts.filter((draft) => draft.status !== 'pending');
+  return <section className="page-content"><div className="page-heading"><div><div className="eyebrow">HUMAN-IN-THE-LOOP</div><h1>Draft approvals<span className="heading-period">.</span></h1><p>Every suggested reply stays under your control until you approve it.</p></div><div className="result-count"><span className="status-dot online" /> {pending.length} pending review</div></div>
+    <div className="approval-banner"><div className="approval-icon"><ShieldCheck size={21} /></div><div><strong>Nothing is sent automatically</strong><p>Approving a reply saves it to your Gmail Drafts folder. You still send it yourself from Gmail.</p></div></div>
+    {pending.length ? <div className="draft-list">{pending.map((draft) => <div className="panel draft-card" key={draft.id}><div className="draft-card-head"><div className="draft-avatar"><FilePenLine size={18} /></div><div className="draft-head-text"><strong>Reply to {draft.from_name || draft.to_email}</strong><span>Re: {draft.original_subject || draft.subject}</span></div><Badge tone="orange">Awaiting approval</Badge></div><div className="draft-meta"><span>TO <b>{draft.to_email}</b></span><span>CREATED <b>{formatDate(draft.created_at)}</b></span></div><div className="draft-subject"><span>SUBJECT</span><strong>{draft.subject}</strong></div><label className="draft-label">SUGGESTED REPLY</label><textarea value={edits[draft.id] ?? draft.body} onChange={(e) => setEdits((previous) => ({ ...previous, [draft.id]: e.target.value }))} rows={7} />
+      <div className="draft-actions"><span className="draft-hint"><Sparkles size={14} /> AI-generated · Review before approval</span><div><Button variant="danger" onClick={() => onReject(draft.id)} disabled={busy}><X size={15} /> Reject</Button><Button variant="secondary" onClick={() => void onSave(draft.id, edits[draft.id] ?? draft.body)} disabled={busy || edits[draft.id] === undefined}><Check size={15} /> Save edits</Button><Button onClick={() => onApprove(draft.id)} disabled={busy}><CheckCircle2 size={15} /> Approve to Gmail Drafts</Button></div></div>
+    </div>)}</div> : <div className="panel empty-drafts"><EmptyState icon={CheckCircle2} title="You're all caught up" detail="There are no replies awaiting your review. New suggestions will appear here after an agent run." /></div>}
+    {completed.length > 0 && <div className="section-head completed-head"><div><h2>Previously reviewed</h2><p>Drafts already approved or rejected</p></div></div>}
+    {completed.map((draft) => <div className="completed-draft" key={draft.id}><div><strong>{draft.subject}</strong><span>{draft.to_email}</span></div><Badge tone={draft.status === 'created_in_gmail' ? 'green' : 'neutral'}>{draft.status === 'created_in_gmail' ? 'Saved to Gmail Drafts' : draft.status === 'creating' ? 'Saving to Gmail...' : draft.status === 'superseded' ? 'Superseded by later message' : draft.status === 'failed' ? 'Needs Gmail check' : 'Rejected'}</Badge></div>)}
+  </section>;
+}
+
+function ActivityView({ runs, activity }: { runs: Run[]; activity: ActivityItem[] }) {
+  return <section className="page-content"><div className="page-heading"><div><div className="eyebrow">OBSERVABILITY</div><h1>Agent activity<span className="heading-period">.</span></h1><p>Execution history and a traceable record of important agent actions.</p></div></div>
+    <div className="section-head"><div><h2>Scheduled and manual runs</h2><p>Each run records what it processed and whether it completed.</p></div></div>
+    <div className="panel activity-table"><div className="activity-header"><span>EXECUTION</span><span>STARTED</span><span>SYNCED</span><span>ANALYSED</span><span>DRAFTS</span><span>STATUS</span></div>
+      {runs.length ? runs.map((run) => <div className="activity-row" key={run.id}><div><strong>{run.trigger_type === 'manual' ? 'Manual execution' : 'Daily scheduled run'}</strong><small>{run.id.slice(0, 8)}</small></div><span>{formatDate(run.started_at)}</span><span>{run.synced_count}</span><span>{run.analyzed_count}</span><span>{run.drafts_created}</span><Badge tone={run.status === 'succeeded' ? 'green' : run.status === 'failed' ? 'red' : 'neutral'}>{run.status}</Badge>{run.error_message && <div className="run-error">{run.error_message}</div>}</div>) : <EmptyState icon={Activity} title="No runs recorded" detail="The worker will write a run record every time the cloud schedule executes." />}
+    </div>
+    <div className="section-head"><div><h2>Audit trail</h2><p>Approvals, rejections and integration changes.</p></div></div>
+    <div className="panel audit-list">{activity.length ? activity.map((item) => <div className="audit-row" key={item.id}><div className="audit-icon"><ShieldCheck size={16} /></div><div><strong>{item.action.replaceAll('.', ' ')}</strong><span>{item.entity_type || 'system'} {item.entity_id ? `· ${item.entity_id.slice(0, 10)}` : ''}</span></div><time>{formatDate(item.created_at)}</time></div>) : <div className="empty-inline">No audit events yet.</div>}</div>
+  </section>;
+}
+
+function SettingsView({ settings, onConnect, onRun, onRefresh, busy }: { settings: Settings | null; onConnect: () => void; onRun: () => void; onRefresh: () => void; busy: boolean }) {
+  const connected = Boolean(settings?.connection);
+  return <section className="page-content"><div className="page-heading"><div><div className="eyebrow">CONFIGURATION</div><h1>Agent settings<span className="heading-period">.</span></h1><p>Mailbox connection, schedule and the guardrails that govern the agent.</p></div><Button variant="secondary" onClick={onRefresh} disabled={busy}><RefreshCw size={15} /> Refresh status</Button></div>
+    <div className="settings-grid"><div className="panel setting-card"><div className="setting-icon"><Mail size={19} /></div><div className="setting-title"><h3>Gmail connection</h3><Badge tone={connected ? 'green' : 'orange'}>{connected ? 'Connected' : 'Not connected'}</Badge></div><p>{settings?.connection?.email || 'Connect a Google account to allow mailbox analysis and draft creation.'}</p><div className="setting-foot">{connected ? `Initial scan ${settings?.connection?.initial_sync_complete ? 'completed' : 'pending'} · Last sync ${formatDate(settings?.connection?.last_synced_at)}` : 'OAuth uses offline access so cloud runs can work while you are away.'}</div><Button variant="secondary" onClick={onConnect}>{connected ? 'Reconnect Gmail' : 'Connect Gmail'} <ArrowUpRight size={15} /></Button></div>
+      <div className="panel setting-card"><div className="setting-icon"><Clock3 size={19} /></div><div className="setting-title"><h3>Daily automation</h3><Badge tone="green">09:00 IST</Badge></div><p>Scheduled execution is handled by Render Cron, not by a timer running on your laptop.</p><div className="schedule-detail"><span>India time</span><b>{settings?.scheduledTime || '09:00'} · {settings?.timezone || 'Asia/Kolkata'}</b><span>UTC cron expression</span><b className="mono">{settings?.cronUtc || '30 3 * * *'}</b></div><Button variant="secondary" onClick={onRun} disabled={busy || !connected}>Run agent now <Zap size={15} /></Button></div>
+      <div className="panel setting-card"><div className="setting-icon"><ShieldCheck size={19} /></div><div className="setting-title"><h3>Approval and safety</h3><Badge tone="blue">Review-only</Badge></div><p>The agent prepares suggested replies, but every Gmail action that changes the mailbox requires your approval.</p><div className="capability-list"><span><CheckCircle2 size={15} /> Read and classify email</span><span><CheckCircle2 size={15} /> Create a Gmail draft after approval</span><span><X size={15} /> Send email automatically</span><span><X size={15} /> Delete, archive or forward messages</span></div></div>
+      <div className="panel setting-card"><div className="setting-icon"><Sparkles size={19} /></div><div className="setting-title"><h3>Intelligence settings</h3><Badge>OpenAI</Badge></div><p>AI analyses email content for priority, summaries, actions, bounce notifications and reply suggestions.</p><div className="schedule-detail"><span>Historical scan window</span><b>{settings?.initialSyncDays ?? 90} days</b><span>Maximum AI messages per run</span><b>{settings?.maxAiEmailsPerRun ?? 250}</b><span>Sending policy</span><b>Approval required</b></div></div>
+    </div>
+    <div className="privacy-callout"><ShieldCheck size={18} /><div><strong>Private data handling</strong><p>OAuth tokens and stored message bodies are encrypted by the application. Email content is sent to the configured AI provider for analysis. Review that provider's data retention settings and Google OAuth verification requirements before using this with a personal mailbox.</p></div></div>
+  </section>;
+}

@@ -1,0 +1,99 @@
+services:
+  - type: web
+    name: nousduta
+    runtime: node
+    plan: 0.5c-512mb
+    region: singapore
+    buildCommand: npm install && npm run build
+    startCommand: npm run db:migrate -w @nousduta/api && npm run start -w @nousduta/api
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "10000"
+      - key: APP_BASE_URL
+        sync: false
+      - key: DASHBOARD_PASSWORD
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: TOKEN_ENCRYPTION_KEY
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: nousduta-db
+          property: connectionString
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REDIRECT_URI
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        value: gpt-6-luna
+      - key: TIMEZONE
+        value: Asia/Kolkata
+      - key: INITIAL_SYNC_DAYS
+        value: "90"
+      - key: MAX_EMAILS_TO_SYNC
+        value: "5000"
+      - key: MAX_AI_EMAILS_PER_RUN
+        value: "250"
+      - key: AI_EMAIL_CONCURRENCY
+        value: "2"
+      - key: SENDING_POLICY
+        value: review
+
+  - type: cron
+    name: nousduta-daily
+    runtime: node
+    plan: 0.5c-512mb
+    region: singapore
+    schedule: "30 3 * * *"
+    buildCommand: npm install && npm run build
+    startCommand: npm run db:migrate -w @nousduta/api && npm run worker -w @nousduta/api
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: nousduta-db
+          property: connectionString
+      - key: DASHBOARD_PASSWORD
+        generateValue: true
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: TOKEN_ENCRYPTION_KEY
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REDIRECT_URI
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        value: gpt-6-luna
+      - key: TIMEZONE
+        value: Asia/Kolkata
+      - key: INITIAL_SYNC_DAYS
+        value: "90"
+      - key: MAX_EMAILS_TO_SYNC
+        value: "5000"
+      - key: MAX_AI_EMAILS_PER_RUN
+        value: "250"
+      - key: AI_EMAIL_CONCURRENCY
+        value: "2"
+      - key: SENDING_POLICY
+        value: review
+
+databases:
+  - name: nousduta-db
+    plan: 0.1c-256mb
+    region: singapore
+    databaseName: nousduta
+    user: nousduta

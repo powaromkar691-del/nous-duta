@@ -1,0 +1,179 @@
+import { randomUUID } from 'node:crypto';
+import { Router } from 'express';
+import { z } from 'zod';
+import { env } from '../config.js';
+import { pool, query } from '../db.js';
+import { getConnectionSummary, getGmailClient } from '../gmail.js';
+import { makeReplyRaw } from '../gmail-content.js';
+import { decrypt, encrypt } from '../security.js';
+import { requireAuth } from '../middleware/auth.js';
+import { runAgent } from '../services/agent.js';
+
+export const apiRouter = Router();
+apiRouter.use(requireAuth);
+
+apiRouter.get('/dashboard', async (_req, res) => {
+  const [counts, connection, runs, messages, drafts] = await Promise.all([
+    query<{ total: string; urgent: string; high: string; awaiting: string; bounces: string }>(
+      `SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE priority='urgent') AS urgent,
+       COUNT(*) FILTER (WHERE priority='high') AS high, COUNT(*) FILTER (WHERE requires_reply=TRUE) AS awaiting,
+       COUNT(*) FILTER (WHERE is_bounce=TRUE) AS bounces FROM emails`),
+    getConnectionSummary(),
+    query('SELECT id,status,trigger_type,started_at,completed_at,synced_count,analyzed_count,drafts_created,error_message FROM agent_runs ORDER BY started_at DESC LIMIT 5'),
+    query('SELECT gmail_message_id,from_name,from_email,subject,received_at,category,priority,requires_reply,is_bounce,encrypted_analysis FROM emails ORDER BY received_at DESC NULLS LAST LIMIT 6'),
+    query("SELECT COUNT(*) AS count FROM proposed_drafts WHERE status='pending'")
+  ]);
+  const recentEmails = messages.rows.map((row) => ({ ...row, analysis: row.encrypted_analysis ? JSON.parse(decrypt(row.encrypted_analysis)) : null, encrypted_analysis: undefined }));
+  res.json({
+    stats: {
+      total: Number(counts.rows[0]?.total ?? 0), urgent: Number(counts.rows[0]?.urgent ?? 0), high: Number(counts.rows[0]?.high ?? 0),
+      awaiting: Number(counts.rows[0]?.awaiting ?? 0), bounces: Number(counts.rows[0]?.bounces ?? 0), pendingDrafts: Number(drafts.rows[0]?.count ?? 0)
+    }, connection, runs: runs.rows, recentEmails,
+    schedule: { time: '09:00', timezone: env.TIMEZONE, cronUtc: '30 3 * * *', enabled: env.NODE_ENV === 'production' }
+  });
+});
+
+apiRouter.get('/emails', async (req, res) => {
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
+  const result = await query(
+    `SELECT gmail_message_id,thread_id,from_name,from_email,to_email,subject,received_at,label_ids,category,priority,requires_reply,is_bounce,
+       encrypted_content,encrypted_analysis FROM emails ORDER BY received_at DESC NULLS LAST LIMIT $1`, [limit]
+  );
+  res.json(result.rows.map((row) => {
+    const content = row.encrypted_content ? JSON.parse(decrypt(row.encrypted_content)) : { body: '', snippet: '' };
+    const analysis = row.encrypted_analysis ? JSON.parse(decrypt(row.encrypted_analysis)) : null;
+    return { ...row, encrypted_content: undefined, encrypted_analysis: undefined, snippet: content.snippet, analysis };
+  }));
+});
+
+apiRouter.get('/emails/:id', async (req, res) => {
+  const result = await query(
+    `SELECT gmail_message_id,thread_id,from_name,from_email,to_email,subject,received_at,label_ids,category,priority,requires_reply,is_bounce,
+       encrypted_content,encrypted_analysis FROM emails WHERE gmail_message_id=$1`, [req.params.id]
+  );
+  const row = result.rows[0];
+  if (!row) { res.status(404).json({ error: 'Email not found.' }); return; }
+  const content = row.encrypted_content ? JSON.parse(decrypt(row.encrypted_content)) : { body: '', snippet: '' };
+  const analysis = row.encrypted_analysis ? JSON.parse(decrypt(row.encrypted_analysis)) : null;
+  res.json({ ...row, encrypted_content: undefined, encrypted_analysis: undefined, snippet: content.snippet, body: content.body, analysis });
+});
+
+apiRouter.get('/drafts', async (_req, res) => {
+  const result = await query(
+    `SELECT d.id,d.original_message_id,d.thread_id,d.to_email,d.subject,d.status,d.gmail_draft_id,d.created_at,
+       e.from_name,e.from_email,e.received_at,e.subject AS original_subject,d.encrypted_body
+     FROM proposed_drafts d JOIN emails e ON e.gmail_message_id=d.original_message_id
+     ORDER BY d.created_at DESC LIMIT 100`
+  );
+  res.json(result.rows.map((row) => ({ ...row, body: decrypt(row.encrypted_body), encrypted_body: undefined })));
+});
+
+const editSchema = z.object({ body: z.string().min(1).max(12000) });
+apiRouter.put('/drafts/:id', async (req, res) => {
+  const parsed = editSchema.safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: 'Draft text must be between 1 and 12,000 characters.' }); return; }
+  const result = await query("UPDATE proposed_drafts SET encrypted_body=$1,updated_at=NOW() WHERE id=$2 AND status='pending' RETURNING id",
+    [encrypt(parsed.data.body), req.params.id]);
+  if (!result.rowCount) { res.status(404).json({ error: 'Pending draft not found.' }); return; }
+  res.json({ ok: true });
+});
+
+apiRouter.post('/drafts/:id/approve', async (req, res) => {
+  // Claim the suggestion in PostgreSQL before calling Gmail. This prevents a
+  // double-click or two browser sessions from creating duplicate Gmail drafts.
+  const client = await pool.connect();
+  let draft: {
+    id: string; original_message_id: string; thread_id: string; to_email: string; subject: string; encrypted_body: string;
+    message_id_header: string | null; references_header: string | null; status: string;
+  } | undefined;
+  try {
+    await client.query('BEGIN');
+    const found = await client.query(
+      `SELECT d.id,d.original_message_id,d.thread_id,d.to_email,d.subject,d.encrypted_body,d.status,e.message_id_header,e.references_header
+       FROM proposed_drafts d JOIN emails e ON e.gmail_message_id=d.original_message_id WHERE d.id=$1 FOR UPDATE OF d`, [req.params.id]
+    );
+    draft = found.rows[0];
+    if (!draft || draft.status !== 'pending') {
+      await client.query('ROLLBACK');
+      res.status(409).json({ error: 'This draft is no longer awaiting approval.' });
+      return;
+    }
+    if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(draft.to_email)) {
+      await client.query('ROLLBACK');
+      res.status(400).json({ error: 'Recipient address is invalid.' });
+      return;
+    }
+    const latest = await client.query(
+      'SELECT gmail_message_id,is_inbound FROM emails WHERE thread_id=$1 ORDER BY received_at DESC NULLS LAST LIMIT 1', [draft.thread_id]
+    );
+    if (latest.rows[0]?.gmail_message_id !== draft.original_message_id || !latest.rows[0]?.is_inbound) {
+      await client.query("UPDATE proposed_drafts SET status='superseded',updated_at=NOW() WHERE id=$1", [draft.id]);
+      await client.query('COMMIT');
+      res.status(409).json({ error: 'A newer message exists in this conversation. This suggestion was marked as superseded.' });
+      return;
+    }
+    await client.query("UPDATE proposed_drafts SET status='creating',updated_at=NOW() WHERE id=$1", [draft.id]);
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  try {
+    const gmail = await getGmailClient();
+    const raw = makeReplyRaw({ to: draft.to_email, subject: draft.subject, body: decrypt(draft.encrypted_body), threadId: draft.thread_id,
+      messageIdHeader: draft.message_id_header, referencesHeader: draft.references_header });
+    const created = await gmail.users.drafts.create({ userId: 'me', requestBody: { message: { threadId: draft.thread_id, raw } } });
+    await query("UPDATE proposed_drafts SET status='created_in_gmail',gmail_draft_id=$1,updated_at=NOW() WHERE id=$2 AND status='creating'",
+      [created.data.id ?? null, draft.id]);
+    await query('INSERT INTO audit_logs (action,entity_type,entity_id,details) VALUES ($1,$2,$3,$4::jsonb)',
+      ['draft.approved_to_gmail', 'draft', draft.id, JSON.stringify({ gmailDraftId: created.data.id })]);
+    res.json({ ok: true, message: 'Saved to Gmail Drafts. Nothing was sent.' });
+  } catch (error) {
+    // Do not silently return this to pending: a network timeout can occur after
+    // Gmail creates the draft. A human should verify Gmail Drafts before retrying.
+    await query("UPDATE proposed_drafts SET status='failed',updated_at=NOW() WHERE id=$1 AND status='creating'", [draft.id]);
+    await query('INSERT INTO audit_logs (action,entity_type,entity_id,details) VALUES ($1,$2,$3,$4::jsonb)',
+      ['draft.approval_requires_reconciliation', 'draft', draft.id, JSON.stringify({ message: error instanceof Error ? error.message : 'Unknown error' })]);
+    throw error;
+  }
+});
+
+apiRouter.post('/drafts/:id/reject', async (req, res) => {
+  const result = await query("UPDATE proposed_drafts SET status='rejected',updated_at=NOW() WHERE id=$1 AND status='pending' RETURNING id", [req.params.id]);
+  if (!result.rowCount) { res.status(404).json({ error: 'Pending draft not found.' }); return; }
+  await query('INSERT INTO audit_logs (action,entity_type,entity_id) VALUES ($1,$2,$3)', ['draft.rejected', 'draft', req.params.id]);
+  res.json({ ok: true });
+});
+
+apiRouter.get('/runs', async (_req, res) => {
+  const result = await query('SELECT id,trigger_type,status,started_at,completed_at,synced_count,analyzed_count,drafts_created,error_message FROM agent_runs ORDER BY started_at DESC LIMIT 50');
+  res.json(result.rows);
+});
+
+apiRouter.get('/settings', async (_req, res) => {
+  const connection = await getConnectionSummary();
+  res.json({ connection, timezone: env.TIMEZONE, scheduledTime: '09:00', cronUtc: '30 3 * * *', sendingPolicy: env.SENDING_POLICY,
+    initialSyncDays: env.INITIAL_SYNC_DAYS, maxAiEmailsPerRun: env.MAX_AI_EMAILS_PER_RUN,
+    capabilities: { read: true, classify: true, createGmailDraftOnApproval: true, automaticSend: false, delete: false } });
+});
+
+apiRouter.post('/agent/run-now', async (_req, res) => {
+  res.status(202).json({ accepted: true, message: 'A manual agent run has started on the application service.' });
+  void runAgent('manual').catch((error) => console.error('Manual agent run failed:', error));
+});
+
+apiRouter.get('/activity', async (_req, res) => {
+  const result = await query('SELECT id,action,entity_type,entity_id,details,created_at FROM audit_logs ORDER BY created_at DESC LIMIT 100');
+  res.json(result.rows);
+});
+
+apiRouter.get('/health-detail', async (_req, res) => {
+  const connection = await getConnectionSummary();
+  res.json({ ok: true, gmailConnected: Boolean(connection), database: 'connected', sendingPolicy: 'review-only' });
+});
+
+// Used to seed a first run ID consistently in API audit logs, not exposed to the browser.
+export const makeManualRunId = () => randomUUID();
