@@ -106,10 +106,10 @@ export default function App() {
         return [...current, ...nextRows.filter((email) => !existing.has(email.gmail_message_id))];
       });
       setEmailOffset(nextOffset + nextRows.length);
-      setHasMoreEmails(nextRows.length === 100);
+      setHasMoreEmails(nextRows.length === 100 && nextOffset + nextRows.length < (dashboard?.stats.total ?? nextOffset + nextRows.length + 1));
     } catch (reason) { reportError(reason); }
     finally { setLoadingMoreEmails(false); }
-  }, [emailOffset, hasMoreEmails, loadingMoreEmails]);
+  }, [dashboard?.stats.total, emailOffset, hasMoreEmails, loadingMoreEmails]);
 
   useEffect(() => {
     let active = true;
