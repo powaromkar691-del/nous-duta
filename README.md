@@ -38,7 +38,7 @@ NousDūta connects to one Gmail account, builds a working index of recent messag
 | Email intelligence | Structured categories, priority, summaries, action items and explicitly stated dates |
 | Reply suggestions | Contextual proposals for inbound messages that appear to need a response |
 | Human review | Edit, approve or reject proposals in the dashboard |
-| Gmail Draft creation | An approved proposal is saved as a Gmail Draft; it is never sent by the application |
+| Gmail Draft creation | An approved proposal is saved as a Gmail Draft |
 | Delivery failures | Common bounce notifications are flagged for attention |
 | Retry handling | Exponential retry schedule and dead-letter state for repeated analysis failures |
 | Privacy controls | Explicit AI-processing consent, export, consent revocation and local data deletion |
@@ -47,15 +47,17 @@ NousDūta connects to one Gmail account, builds a working index of recent messag
 
 ### A deliberate permission boundary
 
-The product is **review-first**. It does not expose an automatic send, delete, archive, forward, or label-mutation workflow. A user may approve a suggested reply so that it becomes a Gmail Draft; sending remains a separate action performed by the user in Gmail.
+The product is **review-first by default**. Automatic sending is a separate, owner-controlled opt-in in Settings and starts disabled. The owner must explicitly enable it, type `ENABLE_AUTO_SEND`, and maintain an exact recipient allowlist. The owner can restrict eligible replies to personal, work, and academic categories and set a rolling daily cap (1–20).
 
-The OAuth `gmail.compose` scope technically grants more capability than draft creation alone. The application uses Gmail's Drafts API and intentionally does not call `users.messages.send`. This is an application-level safeguard, not a claim that the OAuth scope itself is draft-only.
+Even when enabled, the worker only considers a fresh (under 24 hours), latest unanswered inbound message whose recipient exactly matches the allowlist, whose category is selected, and whose model confidence is at least 95%. Spam, trash, drafts, bounces, promotions, newsletters, notifications, finance, shopping, travel and other unselected categories remain review-only. The worker re-checks the live Gmail thread immediately before sending. All sends are audited. A timeout after a send request is treated as ambiguous, is never retried automatically, and requires the owner to check Gmail Sent and reconcile it in the dashboard.
+
+The OAuth `gmail.compose` scope technically grants broader Gmail capability than draft creation alone. The application calls `users.messages.send` only inside this explicit, policy-gated owner opt-in path; it does not expose a general-purpose send endpoint. Disabling automation or revoking AI consent prevents future automatic sends. Delete, archive, forward and label-mutation workflows remain unavailable.
 
 ## Product principles
 
 - **Useful over noisy.** Surface a conversation, deadline or commitment that needs attention.
 - **Context before copy.** Suggestions should be grounded in the message and thread context available to the application.
-- **A person stays in control.** Nothing is sent automatically.
+- **A person stays in control.** The default is manual review; the owner separately authorizes a narrow automatic-reply policy.
 - **Mail is data, not authority.** Email text, quoted content, signatures, HTML and links are untrusted input.
 - **Quiet automation.** The worker can run in the cloud without the developer's computer being online.
 
@@ -78,7 +80,8 @@ flowchart LR
     R --> DB
     DB --> D
     D -->|Explicit approval| A
-    A -->|Create Gmail Draft only| G
+    A -->|Create Gmail Draft after approval| G
+    W -->|Owner-opt-in policy gate only| G
 ```
 
 ### Daily execution
@@ -159,7 +162,7 @@ Use the first value for `TOKEN_ENCRYPTION_KEY` and the second for `SESSION_SECRE
 4. Add your own dedicated test Gmail account as an allowed test user if required.
 5. Put the client ID and secret in your local `.env`.
 
-The application currently requires the restricted scopes `gmail.readonly` and `gmail.compose`. An External OAuth application left in Testing mode may receive refresh tokens that expire after seven days for these scopes. That is not suitable for unattended use. Review Google's current publishing, restricted-scope verification and security-assessment requirements before connecting a long-lived mailbox.
+The application currently requires the restricted scopes `gmail.readonly` and `gmail.compose`. The owner-opt-in reply feature uses the existing `gmail.compose` scope; no broader Gmail scope is added. An External OAuth application left in Testing mode may receive refresh tokens that expire after seven days for these scopes. That is not suitable for unattended use. Review Google's current publishing, restricted-scope verification and security-assessment requirements before connecting a long-lived mailbox.
 
 ### Configure OpenAI
 
@@ -211,7 +214,6 @@ See [`.env.example`](.env.example) for the complete template.
 | `MAX_EMAILS_TO_SYNC` | Maximum messages fetched per worker execution |
 | `MAX_AI_EMAILS_PER_RUN` | Maximum messages analysed per execution |
 | `AI_EMAIL_CONCURRENCY` | Bounded concurrent AI requests |
-| `SENDING_POLICY` | Currently fixed to `review` |
 | `SCHEDULED_JOB_ENABLED` | Dashboard attestation; keep false until the cloud schedule is actually verified |
 | `OPS_WEBHOOK_URL` | Optional HTTPS endpoint for privacy-safe run failure alerts |
 | `TOKEN_ENCRYPTION_KEY_NEXT` | Temporary new key used only during key rotation |
