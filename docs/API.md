@@ -47,7 +47,7 @@ The dashboard uses a server-side session cookie named `nousduta.sid`. Login and 
 
 ## Automatic sending
 
-Automatic sending is disabled by default. Enabling requires active AI consent, a connected Gmail account, at least one exact recipient address, selected categories, a daily cap from 1 to 20, and the literal confirmation `ENABLE_AUTO_SEND`. The worker imposes a non-configurable 95% confidence threshold and 24-hour source-message age limit, verifies the latest unanswered inbound message both in PostgreSQL and the live Gmail thread, and records each send in the audit log. Only personal, work and academic categories can be selected. Other proposals remain pending for review.
+Automatic sending is disabled by default. Enabling requires active AI consent, a connected Gmail account, at least one exact recipient address, selected categories, a daily cap from 1 to 20, and the literal confirmation `ENABLE_AUTO_SEND`. The worker requires both the original sender and actual reply recipient to be allowlisted, imposes a non-configurable 95% model-confidence threshold and 24-hour source-message age limit, verifies the latest unanswered inbound message both in PostgreSQL and the live Gmail thread, and records each send in the audit log. Only personal, work and academic categories can be selected. Other proposals remain pending for review.
 
 A `send_failed` item means the Gmail send outcome may be ambiguous. The owner must inspect Gmail Sent, then call `/api/drafts/:id/reconcile-send` with either `resolution: 'sent'` or `resolution: 'not_sent'` and `confirmation: 'I_CHECKED_GMAIL_SENT'`. This endpoint never retries the send. A confirmed not-sent item returns to the normal draft-review queue.
 
