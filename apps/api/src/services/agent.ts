@@ -166,8 +166,7 @@ export async function runAgent(triggerType: 'scheduled' | 'manual' = 'scheduled'
     // A process killed during a Gmail send leaves an ambiguous outcome. Never resend it;
     // move the stale reservation to reconciliation for owner inspection instead.
     const staleSends = await query(
-      \`UPDATE proposed_drafts SET status='send_failed',updated_at=NOW()
-       WHERE status='sending' AND updated_at < NOW() - INTERVAL '15 minutes' RETURNING id\`
+      "UPDATE proposed_drafts SET status='send_failed',updated_at=NOW() WHERE status='sending' AND updated_at < NOW() - INTERVAL '15 minutes' RETURNING id"
     );
     if (staleSends.rowCount) {
       await query(
