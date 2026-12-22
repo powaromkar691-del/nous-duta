@@ -16,7 +16,7 @@ Contributors are encouraged to propose designs, report bugs, review changes, and
 
 ## Releases
 
-Releases should be cut from reviewed commits on `main), tagged with a semantic version, and accompanied by a changelog entry. Security fixes may be released outside the normal cadence.
+Releases should be cut from reviewed commits on `main`, tagged with a semantic version, and accompanied by a changelog entry. Security fixes may be released outside the normal cadence.
 
 ## Becoming a maintainer
 
