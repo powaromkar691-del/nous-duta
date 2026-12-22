@@ -58,6 +58,30 @@ const loginLimiter = rateLimit({
 });
 app.use('/api/auth/login', loginLimiter);
 
+const apiLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 120,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false
+});
+const manualRunLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 2,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'Manual agent run limit reached. Use the scheduled run or try again later.' }
+});
+const deletionLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 3,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'Data deletion attempts are temporarily rate-limited.' }
+});
+app.use('/api', apiLimiter);
+app.use('/api/agent/run-now', manualRunLimiter);
+app.use('/api/privacy/delete', deletionLimiter);
+
 // Liveness: process is running; independent of downstream dependencies.
 app.get('/health', (_req, res) => {
   res.status(200).json({ ok: true, service: 'nousduta', timestamp: new Date().toISOString() });
