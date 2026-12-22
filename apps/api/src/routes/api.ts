@@ -71,9 +71,16 @@ apiRouter.get('/emails/:id', async (req, res) => {
 });
 
 apiRouter.post('/emails/:id/retry-analysis', async (req, res) => {
-  const consent = await query("SELECT accepted_at FROM ai_processing_consents WHERE id='primary'");
+  const [consent, connection] = await Promise.all([
+    query("SELECT accepted_at FROM ai_processing_consents WHERE id='primary'"),
+    query("SELECT 1 FROM oauth_connections WHERE id='primary'")
+  ]);
   if (!consent.rows[0]?.accepted_at) {
     res.status(403).json({ error: 'AI processing consent is not active.' });
+    return;
+  }
+  if (!connection.rowCount) {
+    res.status(409).json({ error: 'Connect Gmail before retrying email analysis.' });
     return;
   }
   const updated = await query(
