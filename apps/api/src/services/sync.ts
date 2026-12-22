@@ -41,7 +41,8 @@ async function saveMessage(gmail: gmail_v1.Gmail, messageId: string): Promise<bo
        message_id_header=EXCLUDED.message_id_header,references_header=EXCLUDED.references_header,
        received_at=EXCLUDED.received_at,label_ids=EXCLUDED.label_ids,is_inbound=EXCLUDED.is_inbound,
        encrypted_content=EXCLUDED.encrypted_content,encrypted_analysis=NULL,category=NULL,priority=NULL,
-       requires_reply=FALSE,analyzed_at=NULL,is_bounce=EXCLUDED.is_bounce,updated_at=NOW()`,
+       requires_reply=FALSE,analyzed_at=NULL,analysis_attempts=0,analysis_state='pending',
+       next_analysis_at=NULL,last_analysis_error=NULL,is_bounce=EXCLUDED.is_bounce,updated_at=NOW()`,
     [
       message.id, message.threadId, from.name, from.email, replyTo.email, to.email, subject,
       getHeader(headers, 'Message-ID'), getHeader(headers, 'References'), receivedAt,
