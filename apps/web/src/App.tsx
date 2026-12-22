@@ -15,7 +15,7 @@ type Dashboard = {
   schedule: { time: string; timezone: string; cronUtc: string; enabled: boolean };
 };
 type Run = { id: string; status: string; trigger_type: string; started_at: string; completed_at: string | null; synced_count: number; analyzed_count: number; drafts_created: number; error_message?: string | null };
-type Email = { gmail_message_id: string; thread_id?: string; from_name: string | null; from_email: string | null; subject: string; received_at: string | null; category: string | null; priority: string | null; requires_reply: boolean; is_bounce: boolean; snippet?: string; body?: string; analysis?: { summary?: string; actionItems?: string[]; deadlines?: { item: string; date: string | null }[]; confidence?: number } | null };
+type Email = { gmail_message_id: string; thread_id?: string; from_name: string | null; from_email: string | null; subject: string; received_at: string | null; category: string | null; priority: string | null; requires_reply: boolean; is_bounce: boolean; analysis_state?: 'pending' | 'retrying' | 'completed' | 'failed'; analysis_attempts?: number; last_analysis_error?: string | null; snippet?: string; body?: string; analysis?: { summary?: string; actionItems?: string[]; deadlines?: { item: string; date: string | null }[]; confidence?: number } | null };
 type Draft = { id: string; to_email: string; subject: string; body: string; status: string; created_at: string; from_name: string | null; from_email: string | null; original_subject: string };
 type ActivityItem = { id: number; action: string; entity_type: string | null; entity_id: string | null; details: Record<string, unknown>; created_at: string };
 type Settings = { connection: Dashboard['connection']; timezone: string; scheduledTime: string; cronUtc: string; sendingPolicy: string; initialSyncDays: number; maxAiEmailsPerRun: number; aiProcessingConsent: boolean; aiProcessingConsentAt: string | null; scheduleConfigured: boolean; capabilities: Record<string, boolean> };
@@ -203,6 +203,16 @@ export default function App() {
     catch (e) { reportError(e); }
     finally { setBusy(false); }
   }
+
+  async function retryEmailAnalysis(id: string) {
+    setBusy(true); setError('');
+    try {
+      const result = await api<{ message: string }>(`/api/emails/${encodeURIComponent(id)}/retry-analysis`, { method: 'POST' });
+      notify(result.message);
+      await loadWorkspace();
+    } catch (e) { reportError(e); }
+    finally { setBusy(false); }
+  }
   async function approveDraft(id: string) {
     setBusy(true); setError('');
     try { const result = await api<{ message: string }>(`/api/drafts/${id}/approve`, { method: 'POST' }); notify(result.message); await loadWorkspace(); }
@@ -260,7 +270,7 @@ export default function App() {
       {!connected && view !== 'settings' && <div className="connect-banner"><div className="banner-icon"><Mail size={20} /></div><div><strong>Connect your Gmail account to activate NousDūta</strong><p>Read-only analysis plus Gmail draft creation after your approval. Nothing is sent automatically.</p></div><Button onClick={() => openGmailConsent()}>Connect Gmail <ArrowUpRight size={15} /></Button></div>}
 
       {view === 'overview' && <DashboardView dashboard={dashboard} onNavigate={setView} onRefresh={refresh} onRun={runNow} busy={busy} />}
-      {view === 'emails' && <EmailsView emails={filteredEmails} search={search} setSearch={setSearch} />}
+      {view === 'emails' && <EmailsView emails={filteredEmails} search={search} setSearch={setSearch} onRetryAnalysis={retryEmailAnalysis} busy={busy} />}
       {view === 'drafts' && <DraftsView drafts={drafts} onApprove={approveDraft} onReject={rejectDraft} onSave={saveDraft} busy={busy} />}
       {view === 'activity' && <ActivityView runs={runs} activity={activity} />}
       {view === 'settings' && <SettingsView settings={settings} onConnect={openGmailConsent} onRevokeConsent={revokeAiConsent} onExportData={exportPersonalData} onDeleteData={openDeleteData} onRun={runNow} onRefresh={refresh} busy={busy} />}
@@ -326,13 +336,13 @@ function StatCard({ label, value, note, icon: Icon, tone }: { label: string; val
 }
 function EmailRow({ email }: { email: Email }) {
   const tone = email.priority === 'urgent' ? 'red' : email.priority === 'high' ? 'orange' : 'neutral';
-  return <div className="email-row"><div className="avatar">{initials(email.from_name || email.from_email)}</div><div className="email-main"><div className="email-topline"><strong>{email.from_name || email.from_email || 'Unknown sender'}</strong><span>{formatDate(email.received_at)}</span></div><div className="email-subject">{email.subject}</div><div className="email-summary">{email.analysis?.summary || email.snippet || 'Awaiting analysis'}</div><div className="email-tags">{email.category && <Badge>{email.category}</Badge>}{email.priority && <Badge tone={tone}>{email.priority}</Badge>}{email.requires_reply && <Badge tone="blue">Reply needed</Badge>}{email.is_bounce && <Badge tone="red">Bounce</Badge>}</div></div></div>;
+  return <div className="email-row"><div className="avatar">{initials(email.from_name || email.from_email)}</div><div className="email-main"><div className="email-topline"><strong>{email.from_name || email.from_email || 'Unknown sender'}</strong><span>{formatDate(email.received_at)}</span></div><div className="email-subject">{email.subject}</div><div className="email-summary">{email.analysis?.summary || email.snippet || 'Awaiting analysis'}</div><div className="email-tags">{email.category && <Badge>{email.category}</Badge>}{email.priority && <Badge tone={tone}>{email.priority}</Badge>}{email.requires_reply && <Badge tone="blue">Reply needed</Badge>}{email.is_bounce && <Badge tone="red">Bounce</Badge>}{email.analysis_state === 'failed' && <Badge tone="red">Analysis failed</Badge>}{email.analysis_state === 'retrying' && <Badge tone="orange">Retry scheduled</Badge>}</div></div></div>;
 }
 function EmptyState({ icon: Icon, title, detail }: { icon: typeof Inbox; title: string; detail: string }) {
   return <div className="empty-state"><div><Icon size={23} /></div><strong>{title}</strong><p>{detail}</p></div>;
 }
 
-function EmailsView({ emails, search, setSearch }: { emails: Email[]; search: string; setSearch: (value: string) => void }) {
+function EmailsView({ emails, search, setSearch, onRetryAnalysis, busy }: { emails: Email[]; search: string; setSearch: (value: string) => void; onRetryAnalysis: (id: string) => Promise<void>; busy: boolean }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedDetail, setSelectedDetail] = useState<Email | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -352,7 +362,7 @@ function EmailsView({ emails, search, setSearch }: { emails: Email[]; search: st
         <div className="browser-date">{formatDate(email.received_at)}</div>
       </button>) : <EmptyState icon={Mail} title="No matching emails" detail="Try a different search or connect Gmail to synchronise your mailbox." />}
     </div>
-    {selectedEmail && <div className="panel email-detail"><div className="panel-heading"><div><div className="eyebrow">MESSAGE DETAIL</div><h3>{selectedEmail.subject}</h3><p>From {selectedEmail.from_email || 'unknown sender'} · {formatDate(selectedEmail.received_at)}</p></div><button className="btn-icon icon-button" onClick={() => setSelected(null)}><X size={17} /></button></div><div className="detail-summary"><strong>AI summary</strong><p>{selectedEmail.analysis?.summary || 'No summary available yet.'}</p></div><div className="detail-body">{detailLoading ? 'Loading message content…' : selectedEmail.body || selectedEmail.snippet || 'Message content unavailable.'}</div>{Boolean(selectedEmail.analysis?.actionItems?.length || selectedEmail.analysis?.deadlines?.length) && <div className="detail-actions">{Boolean(selectedEmail.analysis?.actionItems?.length) && <><strong>Action items</strong>{selectedEmail.analysis?.actionItems?.map((item, index) => <p key={`a-${index}`}><CheckCircle2 size={15} />{item}</p>)}</>}{Boolean(selectedEmail.analysis?.deadlines?.length) && <><strong className="deadline-heading">Explicit deadlines</strong>{selectedEmail.analysis?.deadlines?.map((item, index) => <p key={`d-${index}`}><Clock3 size={15} />{item.item} {item.date ? `— ${item.date}` : '— date not explicit'}</p>)}</>}</div>}</div>}
+    {selectedEmail && <div className="panel email-detail"><div className="panel-heading"><div><div className="eyebrow">MESSAGE DETAIL</div><h3>{selectedEmail.subject}</h3><p>From {selectedEmail.from_email || 'unknown sender'} · {formatDate(selectedEmail.received_at)}</p></div><button className="btn-icon icon-button" onClick={() => setSelected(null)}><X size={17} /></button></div><div className="detail-summary"><strong>AI summary</strong><p>{selectedEmail.analysis?.summary || 'No summary available yet.'}</p></div><div className="detail-body">{detailLoading ? 'Loading message content…' : selectedEmail.body || selectedEmail.snippet || 'Message content unavailable.'}</div>{selectedEmail.analysis_state === 'failed' && <div className="detail-actions"><strong>Analysis needs attention</strong><p>The message reached the retry limit after {selectedEmail.analysis_attempts ?? 0} attempts. You can put it back into the queue after checking the provider credentials or service limits.</p><Button variant="secondary" onClick={() => { void onRetryAnalysis(selectedEmail.gmail_message_id).then(() => setSelectedDetail((current) => current ? { ...current, analysis_state: 'pending', analysis_attempts: 0, last_analysis_error: null } : current)); }} disabled={busy}>Retry analysis <RefreshCw size={15} /></Button></div>}{Boolean(selectedEmail.analysis?.actionItems?.length || selectedEmail.analysis?.deadlines?.length) && <div className="detail-actions">{Boolean(selectedEmail.analysis?.actionItems?.length) && <><strong>Action items</strong>{selectedEmail.analysis?.actionItems?.map((item, index) => <p key={`a-${index}`}><CheckCircle2 size={15} />{item}</p>)}</>}{Boolean(selectedEmail.analysis?.deadlines?.length) && <><strong className="deadline-heading">Explicit deadlines</strong>{selectedEmail.analysis?.deadlines?.map((item, index) => <p key={`d-${index}`}><Clock3 size={15} />{item.item} {item.date ? `— ${item.date}` : '— date not explicit'}</p>)}</>}</div>}</div>}
   </section>;
 }
 
