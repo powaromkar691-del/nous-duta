@@ -490,7 +490,7 @@ function SettingsView({ settings, onConnect, onRevokeConsent, onExportData, onDe
       <label className="automation-field">Maximum automatic sends in a rolling 24-hour period
         <input type="number" min={1} max={20} value={dailyLimit} onChange={(event) => setDailyLimit(Math.min(20, Math.max(1, Number(event.target.value) || 1)))} />
       </label>
-      <div className="schedule-detail"><span>Sent in the last 24 hours</span><b>{autoSend?.sentLast24Hours ?? 0} / {autoSend?.dailyLimit ?? 5}</b><span>Minimum AI confidence</span><b>{Math.round((autoSend?.minConfidence ?? 0.95) * 100)}%</b><span>Maximum source-message age</span><b>{autoSend?.maxSourceAgeHours ?? 24} hours</b></div>
+      <div className="schedule-detail"><span>Sends or unresolved attempts in the last 24 hours</span><b>{autoSend?.sentLast24Hours ?? 0} / {autoSend?.dailyLimit ?? 5}</b><span>Minimum AI confidence</span><b>{Math.round((autoSend?.minConfidence ?? 0.95) * 100)}%</b><span>Maximum source-message age</span><b>{autoSend?.maxSourceAgeHours ?? 24} hours</b></div>
       <div className="automation-safety-note"><ShieldCheck size={16} /><span>Only fresh, latest unanswered inbound messages are eligible. The exact Reply-To/From address must match your allowlist. Spam, trash, drafts, bounces and promotional messages are blocked. Uncertain Gmail send outcomes are never retried automatically; you must check Gmail Sent.</span></div>
       {autoSendEnabled && <label className="automation-field automation-confirm">Type <code>ENABLE_AUTO_SEND</code> to confirm that you authorize NousDūta to send eligible replies.
         <input value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="off" spellCheck={false} placeholder="ENABLE_AUTO_SEND" />
