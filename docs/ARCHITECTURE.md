@@ -40,7 +40,7 @@ The optional Render Blueprint is documented in the README. No hosted service is 
 7. The worker sends bounded message context to OpenAI with storage disabled, validates the structured output, then applies deterministic policy rules.
 8. Reply proposals are stored encrypted and linked uniquely to the source message.
 9. The user can edit, reject, or approve a proposal. Approval re-reads the live Gmail thread and creates a Gmail Draft.
-10. If the owner has explicitly enabled auto-send, a newly generated proposal may be sent only when the exact recipient is allowlisted, the selected category is eligible, confidence is at least 95%, the source is under 24 hours old and is still the latest unanswered inbound message, consent is active, and the rolling daily cap has room. The Gmail thread is re-read immediately before sending.
+10. If the owner has explicitly enabled auto-send, a newly generated proposal may be sent only when both the original sender and actual reply recipient are allowlisted, the selected category is eligible, confidence is at least 95%, the source is under 24 hours old and is still the latest unanswered inbound message, consent is active, and the rolling daily cap has room. The Gmail thread is re-read immediately before sending.
 
 ## Consistency and concurrency
 
