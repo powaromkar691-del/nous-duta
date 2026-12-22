@@ -191,7 +191,7 @@ export async function tryAutoSendReply(draftId: string): Promise<'sent' | 'skipp
     });
     const liveMessages = liveThread.data.messages ?? [];
     const latestLiveMessage = [...liveMessages].sort(
-      (a, b) => Number(b.internalDate ?? 0) - Number(a.internalDate ?? 0)
+      (a, b) => (Number(b.internalDate ?? 0) - Number(a.internalDate ?? 0)) || String(b.id ?? '').localeCompare(String(a.id ?? ''))
     )[0];
     if (
       !latestLiveMessage ||
