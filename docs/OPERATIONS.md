@@ -15,6 +15,10 @@ The intended schedule is 09:00 Asia/Kolkata, equivalent to 03:30 UTC (`30 3 * * 
 
 `SCHEDULED_JOB_ENABLED` is a dashboard attestation flag. It defaults to false so the UI does not claim that a schedule is operational merely because the application is running in production. Set it to true only after the cron service is deployed, enabled, and a controlled run has succeeded. It does not create, start, or stop the scheduler.
 
+## Analysis retry and dead-letter handling
+
+Individual email analysis failures are retried after 5, 10, 20, and 40 minutes (bounded exponential backoff). After five unsuccessful attempts, the email is moved to the `failed` analysis state and excluded from automatic queue selection so a poison message cannot starve other mail. The Email Intelligence page marks the item as failed and offers a manual retry action. That action resets the attempt counter and queues the message again; fix the provider/configuration problem before using it. Retry state is recorded in the `emails` table, while run-level partial/failure details are recorded in `agent_runs`.
+
 ## Failure notifications
 
 Set optional `OPS_WEBHOOK_URL` to a trusted HTTPS endpoint that accepts JSON POST requests. The service sends alerts for failed and partial runs. Payloads contain the application name, event name, timestamp, run ID, counts, and error class only. Email bodies, subjects, addresses, OAuth tokens, and AI responses are never included.
