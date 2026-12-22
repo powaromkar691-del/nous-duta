@@ -7,7 +7,6 @@
   <p>
     <a href="https://github.com/powaromkar691-del/nous-duta/actions/workflows/ci.yml"><img src="https://github.com/powaromkar691-del/nous-duta/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
     <a href="https://github.com/powaromkar691-del/nous-duta/actions/workflows/codeql.yml"><img src="https://github.com/powaromkar691-del/nous-duta/actions/workflows/codeql.yml/badge.svg" alt="CodeQL" /></a>
-    <a href="https://github.com/powaromkar691-del/nous-duta/actions/workflows/scorecard.yml"><img src="https://github.com/powaromkar691-del/nous-duta/actions/workflows/scorecard.yml/badge.svg" alt="OpenSSF Scorecard" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/powaromkar691-del/nous-duta?style=flat" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Node.js-24_LTS-43853d?logo=node.js&logoColor=white" alt="Node.js 24 LTS" />
     <img src="https://img.shields.io/badge/TypeScript-5.x-3178c6?logo=typescript&logoColor=white" alt="TypeScript" />
