@@ -38,7 +38,10 @@ NousDūta connects to one Gmail account, builds a local working view of recent m
 | Human review | Edit, approve or reject suggested replies in the dashboard |
 | Gmail draft creation | An approved proposal is saved to Gmail Drafts; it is not sent |
 | Delivery failures | Common bounce notices are flagged for review |
-| Operations | Run history, queue counters, audit events, stale-run recovery and PostgreSQL advisory locking |\n| Privacy controls | Snapshot-consistent data export, password-confirmed local deletion and Google token-revocation attempt |\n| Operational alerts | Optional webhook alerts for partial/failed runs and interrupted-run recovery |\n| Key management | AES-256-GCM envelope tests and transactional encryption-key rotation utility |
+| Operations | Run history, queue counters, audit events, stale-run recovery and PostgreSQL advisory locking |
+| Privacy controls | Snapshot-consistent data export, password-confirmed local deletion and Google token-revocation attempt |
+| Operational alerts | Optional webhook alerts for partial/failed runs and interrupted-run recovery |
+| Key management | AES-256-GCM envelope tests and transactional encryption-key rotation utility |
 | Schedule | Render Cron blueprint configured for 09:00 Asia/Kolkata |
 
 ### A deliberately narrow permission boundary
@@ -123,7 +126,13 @@ nous-duta/
 │   │       ├── db.ts             # PostgreSQL access
 │   │       ├── gmail.ts          # Gmail OAuth/API client
 │   │       ├── gmail-content.ts  # MIME parsing and reply construction
-│   │       ├── crypto-envelope.ts # tested AES-256-GCM envelope\n│   │       ├── rotate-encryption-key.ts # transactional data-key rotation\n│   │       ├── ops.ts            # privacy-safe operational webhook alerts\n│   │       ├── security.ts       # session and encryption helpers
+│   │       ├── crypto-envelope.ts # tested AES-256-GCM envelope
+│   │       ├── rotate-encryption-key.ts # transactional data-key rotation
+│   │       ├── ops.ts            # privacy-safe operational webhook alerts
+│   │       ├── crypto-envelope.ts # tested AES-256-GCM envelope
+│   │       ├── rotate-encryption-key.ts # transactional key rotation
+│   │       ├── ops.ts            # privacy-safe operational alerts
+│   │       ├── security.ts       # sessions and encryption helpers
 │   │       ├── server.ts         # API and production static hosting
 │   │       └── worker.ts         # scheduled worker entry point
 │   └── web/
@@ -131,6 +140,8 @@ nous-duta/
 ├── assets/                       # README visuals and diagrams
 ├── database/                     # SQL schema migrations
 ├── docs/
+│   ├── OPERATIONS.md
+│   ├── PRODUCTION-READINESS.md
 │   ├── RESEARCH-DECISIONS.md
 │   └── SECURITY.md
 ├── .env.example
@@ -224,7 +235,10 @@ See [`.env.example`](.env.example) for the full template.
 | `MAX_EMAILS_TO_SYNC` | Upper bound on messages fetched in one worker execution |
 | `MAX_AI_EMAILS_PER_RUN` | Upper bound on pending emails analysed in one run |
 | `AI_EMAIL_CONCURRENCY` | Bounded AI request concurrency |
-| `SENDING_POLICY` | Currently fixed to `review` |\n| `SCHEDULED_JOB_ENABLED` | Dashboard attestation; defaults to `false` and should be `true` only after verifying the deployed cloud cron |\n| `OPS_WEBHOOK_URL` | Optional trusted HTTPS JSON webhook for privacy-safe operational failure alerts |\n| `TOKEN_ENCRYPTION_KEY_NEXT` | Temporary new key used only by the transactional key-rotation command; never leave it configured after rotation |
+| `SENDING_POLICY` | Currently fixed to `review` |
+| `SCHEDULED_JOB_ENABLED` | Dashboard attestation; defaults to `false` and should be `true` only after verifying the deployed cloud cron |
+| `OPS_WEBHOOK_URL` | Optional trusted HTTPS JSON webhook for privacy-safe operational failure alerts |
+| `TOKEN_ENCRYPTION_KEY_NEXT` | Temporary new key used only by the transactional key-rotation command; never leave it configured after rotation |
 
 ## Deploy to Render
 
