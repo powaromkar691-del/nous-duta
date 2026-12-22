@@ -118,7 +118,7 @@ app.use((req, res, next) => {
 });
 
 app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  console.error('Unhandled API error:', error instanceof Error ? error.message : 'Unknown error');
+  console.error('Unhandled API error:', error instanceof Error ? error.name : 'UnknownError');
   if (res.headersSent) return;
   res.status(500).json({ error: 'An internal error occurred. Check the service logs for details.' });
 });
