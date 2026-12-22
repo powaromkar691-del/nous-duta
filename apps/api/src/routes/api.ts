@@ -93,81 +93,95 @@ apiRouter.put('/drafts/:id', async (req, res) => {
 });
 
 apiRouter.post('/drafts/:id/approve', async (req, res) => {
-  // Claim the suggestion in PostgreSQL before calling Gmail. This prevents a double-click
-  // or two browser sessions from creating duplicate Gmail drafts.
   const client = await pool.connect();
+  let lockAcquired = false;
+  let transactionOpen = false;
   let draft: {
-    id: string; original_message_id: string; thread_id: string; to_email: string; subject: string; encrypted_body: string;
-    message_id_header: string | null; references_header: string | null; status: string;
+    id: string;
+    original_message_id: string;
+    thread_id: string;
+    to_email: string;
+    subject: string;
+    encrypted_body: string;
+    message_id_header: string | null;
+    references_header: string | null;
   } | undefined;
+
   try {
+    // Serialize mailbox-changing draft creation with agent runs and account deletion.
+    const lock = await client.query<{ locked: boolean }>('SELECT pg_try_advisory_lock(97203421) AS locked');
+    lockAcquired = Boolean(lock.rows[0]?.locked);
+    if (!lockAcquired) {
+      res.status(409).json({ error: 'The agent or an account operation is currently running. Retry after it finishes.' });
+      return;
+    }
+
     await client.query('BEGIN');
+    transactionOpen = true;
     const consent = await client.query(
       "SELECT accepted_at FROM ai_processing_consents WHERE id='primary' FOR SHARE"
     );
     if (!consent.rows[0]?.accepted_at) {
       await client.query('ROLLBACK');
+      transactionOpen = false;
       res.status(403).json({ error: 'AI processing consent is not active. Review the privacy notice in Settings before approving a draft.' });
       return;
     }
+
     const found = await client.query(
-      `SELECT d.id,d.original_message_id,d.thread_id,d.to_email,d.subject,d.encrypted_body,d.status,e.message_id_header,e.references_header
-       FROM proposed_drafts d JOIN emails e ON e.gmail_message_id=d.original_message_id WHERE d.id=$1 FOR UPDATE OF d`, [req.params.id]
+      `SELECT d.id,d.original_message_id,d.thread_id,d.to_email,d.subject,d.encrypted_body,d.status,
+              e.message_id_header,e.references_header
+       FROM proposed_drafts d JOIN emails e ON e.gmail_message_id=d.original_message_id
+       WHERE d.id=$1 FOR UPDATE OF d`,
+      [req.params.id]
     );
     draft = found.rows[0];
-    if (!draft || draft.status !== 'pending') {
+    if (!draft || found.rows[0].status !== 'pending') {
       await client.query('ROLLBACK');
+      transactionOpen = false;
       res.status(409).json({ error: 'This draft is no longer awaiting approval.' });
       return;
     }
+
     if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(draft.to_email)) {
       await client.query('ROLLBACK');
+      transactionOpen = false;
       res.status(400).json({ error: 'Recipient address is invalid.' });
       return;
     }
+
     const latest = await client.query(
-      'SELECT gmail_message_id,is_inbound FROM emails WHERE thread_id=$1 ORDER BY received_at DESC NULLS LAST LIMIT 1',
+      'SELECT gmail_message_id,is_inbound FROM emails WHERE thread_id=$1 ORDER BY received_at DESC NULLS LAST,gmail_message_id DESC LIMIT 1',
       [draft.thread_id]
     );
     if (latest.rows[0]?.gmail_message_id !== draft.original_message_id || !latest.rows[0]?.is_inbound) {
       await client.query("UPDATE proposed_drafts SET status='superseded',updated_at=NOW() WHERE id=$1", [draft.id]);
       await client.query('COMMIT');
+      transactionOpen = false;
       res.status(409).json({ error: 'A newer message exists in this conversation. This suggestion was marked as superseded.' });
       return;
     }
+
     await client.query("UPDATE proposed_drafts SET status='creating',updated_at=NOW() WHERE id=$1", [draft.id]);
     await client.query('COMMIT');
-  } catch (error) {
-    await client.query('ROLLBACK').catch(() => undefined);
-    throw error;
-  } finally {
-    client.release();
-  }
+    transactionOpen = false;
 
-  if (!draft) {
-    res.status(409).json({ error: 'This draft could not be claimed for approval.' });
-    return;
-  }
-
-  try {
-    // Consent may have been revoked after the approval claim transaction committed.
-    // Re-check immediately before contacting Gmail to avoid creating a draft after revocation.
-    const currentConsent = await query(
-      "SELECT accepted_at FROM ai_processing_consents WHERE id='primary'"
+    // Hold a shared consent-row lock while creating the external Gmail Draft.
+    // Consent revocation must wait until this in-flight user-approved operation ends.
+    await client.query('BEGIN');
+    transactionOpen = true;
+    const activeConsent = await client.query(
+      "SELECT accepted_at FROM ai_processing_consents WHERE id='primary' FOR SHARE"
     );
-    if (!currentConsent.rows[0]?.accepted_at) {
-      await query(
-        "UPDATE proposed_drafts SET status='pending',updated_at=NOW() WHERE id=$1 AND status='creating'",
-        [draft.id]
-      );
+    if (!activeConsent.rows[0]?.accepted_at) {
+      await client.query("UPDATE proposed_drafts SET status='pending',updated_at=NOW() WHERE id=$1 AND status='creating'", [draft.id]);
+      await client.query('COMMIT');
+      transactionOpen = false;
       res.status(403).json({ error: 'AI processing consent was revoked. No Gmail draft was created.' });
       return;
     }
 
     const gmail = await getGmailClient();
-
-    // Local synchronization may lag behind Gmail. Re-read the live thread
-    // immediately before approval to avoid replying to a superseded message.
     const liveThread = await gmail.users.threads.get({
       userId: 'me',
       id: draft.thread_id,
@@ -178,16 +192,16 @@ apiRouter.post('/drafts/:id/approve', async (req, res) => {
     const latestLiveMessage = [...liveMessages].sort(
       (a, b) => Number(b.internalDate ?? 0) - Number(a.internalDate ?? 0)
     )[0];
+
     if (
       !latestLiveMessage ||
       latestLiveMessage.id !== draft.original_message_id ||
       latestLiveMessage.labelIds?.includes('SENT') ||
       latestLiveMessage.labelIds?.includes('DRAFT')
     ) {
-      await query(
-        "UPDATE proposed_drafts SET status='superseded',updated_at=NOW() WHERE id=$1 AND status='creating'",
-        [draft.id]
-      );
+      await client.query("UPDATE proposed_drafts SET status='superseded',updated_at=NOW() WHERE id=$1 AND status='creating'", [draft.id]);
+      await client.query('COMMIT');
+      transactionOpen = false;
       res.status(409).json({
         error: 'The Gmail conversation has changed since this suggestion was prepared. The suggestion was marked as superseded.'
       });
@@ -206,24 +220,36 @@ apiRouter.post('/drafts/:id/approve', async (req, res) => {
       requestBody: { message: { threadId: draft.thread_id, raw } }
     });
     await flushOAuthTokenWrites();
-    await query(
+    await client.query(
       "UPDATE proposed_drafts SET status='created_in_gmail',gmail_draft_id=$1,updated_at=NOW() WHERE id=$2 AND status='creating'",
       [created.data.id ?? null, draft.id]
     );
-    await query(
+    await client.query(
       'INSERT INTO audit_logs (action,entity_type,entity_id,details) VALUES ($1,$2,$3,$4::jsonb)',
       ['draft.approved_to_gmail', 'draft', draft.id, JSON.stringify({ gmailDraftId: created.data.id })]
     );
+    await client.query('COMMIT');
+    transactionOpen = false;
     res.json({ ok: true, message: 'Saved to Gmail Drafts. Nothing was sent.' });
   } catch (error) {
-    // A network timeout can happen after Gmail creates the draft. Never silently
-    // return this suggestion to pending; a human should reconcile Gmail Drafts first.
-    await query("UPDATE proposed_drafts SET status='failed',updated_at=NOW() WHERE id=$1 AND status='creating'", [draft.id]);
-    await query(
-      'INSERT INTO audit_logs (action,entity_type,entity_id,details) VALUES ($1,$2,$3,$4::jsonb)',
-      ['draft.approval_requires_reconciliation', 'draft', draft.id, JSON.stringify({ errorType: error instanceof Error ? error.name : 'UnknownError' })]
-    );
+    if (transactionOpen) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      transactionOpen = false;
+    }
+    if (draft?.id) {
+      // A network timeout can occur after Gmail accepted the Draft. Do not retry
+      // automatically; mark it for human reconciliation to avoid duplicates.
+      await query("UPDATE proposed_drafts SET status='failed',updated_at=NOW() WHERE id=$1 AND status='creating'", [draft.id]);
+      await query(
+        'INSERT INTO audit_logs (action,entity_type,entity_id,details) VALUES ($1,$2,$3,$4::jsonb)',
+        ['draft.approval_requires_reconciliation', 'draft', draft.id, JSON.stringify({ errorType: error instanceof Error ? error.name : 'UnknownError' })]
+      );
+    }
     throw error;
+  } finally {
+    if (transactionOpen) await client.query('ROLLBACK').catch(() => undefined);
+    if (lockAcquired) await client.query('SELECT pg_advisory_unlock(97203421)').catch(() => undefined);
+    client.release();
   }
 });
 
