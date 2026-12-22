@@ -47,7 +47,7 @@ The worker uses the Responses API with `store: false`. OpenAI states API data is
 - API requests are rate-limited globally; login, manual agent runs, and destructive deletion have tighter limits.
 - AES-256-GCM envelope handling has dedicated tamper/key-mismatch tests. `npm run db:rotate-key` re-encrypts stored OAuth tokens, email bodies/analyses, and proposed drafts in one transaction; stop all app processes and take a verified backup before use.
 - Message IDs are the email primary key; each source message can have at most one proposed reply.
-- Automatic sending is off by default and requires explicit confirmation. Exact recipient allowlisting, selected low-risk categories, 95% model confidence, a 24-hour source-age window and a rolling 1–20 message daily cap are enforced server-side.
+- Automatic sending is off by default and requires explicit confirmation. Exact allowlisting of both the original sender and actual reply recipient, selected low-risk categories, 95% model confidence, a 24-hour source-age window and a rolling 1–20 message daily cap are enforced server-side.
 - Each auto-send is serialized so concurrent analyses cannot exceed the daily cap. Ambiguous outcomes are marked `send_failed`, are not retried, and require an owner to check Gmail Sent and reconcile them.
 - OAuth refresh-token writes are queued and flushed before the worker closes its database pool; re-consenting to the same account preserves the existing refresh token if Google omits a replacement.
 - Gmail history deletion events remove corresponding local email records and dependent reply proposals.
