@@ -1,57 +1,62 @@
 # NousDūta production-readiness record
 
-This record separates repository-level engineering controls from live-service acceptance. A green CI run is necessary, but it does not prove that Google OAuth, Gmail, OpenAI, PostgreSQL, Render scheduling, backups, or recovery work in production.
+This record deliberately separates source-code controls from live-service evidence. Passing CI does not prove that OAuth, Gmail, OpenAI, Render scheduling, backups, or recovery work against production accounts.
 
-## Repository controls
+## Repository-level controls implemented
 
-- [x] Locked npm dependency installation (npm ci).
-- [x] TypeScript checks, unit tests, and production builds in CI.
-- [x] Dependency audit that does not mutate dependencies during CI.
-- [x] PostgreSQL migration integration job using a disposable PostgreSQL service.
-- [x] CodeQL static analysis workflow.
-- [x] Dependabot updates for npm dependencies and GitHub Actions.
-- [x] Separate liveness (/health) and readiness (/ready) endpoints.
-- [x] Readiness fails until required database migrations are present.
-- [x] Agent run recovery marks stale running rows failed after an interrupted worker.
-- [x] Draft approval re-reads the live Gmail thread immediately before creating a Gmail draft.
-- [x] Sending remains disabled; approval creates a Gmail Draft only.
+- [x] Locked dependency installation with `npm ci`.
+- [x] Strict, non-mutating npm audit in CI.
+- [x] API and frontend TypeScript checks, unit tests, and production builds.
+- [x] PostgreSQL migration integration test against a disposable PostgreSQL service.
+- [x] CodeQL static analysis and Dependabot update workflows.
+- [x] Separate liveness (`/health`) and readiness (`/ready`) endpoints; readiness checks all three migrations.
+- [x] PostgreSQL operational indexes for pending analysis, Gmail labels, runs, drafts, and audit history.
+- [x] Stale worker-run recovery and oldest-first queued-email processing to prevent backlog starvation.
+- [x] Advisory-lock coordination across worker execution, Gmail Draft creation, and local data deletion.
+- [x] Live Gmail thread freshness check immediately before creating an approved draft.
+- [x] Review-only safety boundary: the application creates Gmail Drafts after approval and does not send messages.
+- [x] Global API, login, manual-run, and destructive-action rate limits.
+- [x] User-triggered, snapshot-consistent JSON data export.
+- [x] Password-confirmed local data deletion, Google token revocation attempt, session clearing, and minimal deletion audit.
+- [x] Encrypted storage envelope tests for round-trip, nonce uniqueness, wrong-key and ciphertext-tamper handling.
+- [x] Transactional encryption-key rotation utility for OAuth tokens, email bodies, analysis and proposed drafts.
+- [x] Optional operational webhook alerts for partial/failed runs and stale-run recovery; payloads exclude mailbox contents.
+- [x] Provider errors are represented in audit/run records by safe error classes rather than raw provider exception text.
+- [x] Privacy notice and operations runbook updated to describe actual application controls and limitations.
 
-## Mandatory live acceptance gates
+## External acceptance gates — still required
 
-These items cannot be marked complete from source-code inspection alone.
+These cannot be marked complete from repository inspection or CI alone.
 
 ### Identity and OAuth
-- [ ] Configure the production Google OAuth consent screen and verify restricted Gmail scopes as required for the intended distribution.
-- [ ] Complete a real OAuth authorization with offline access.
-- [ ] Verify refresh-token persistence across web-service and cron-job restarts.
-- [ ] Verify disconnect/revocation behaviour and remove stored credentials when the user disconnects.
-
-### Data protection and privacy
-- [ ] Verify encryption key handling and rotation/recovery procedures.
-- [ ] Implement and test user-initiated mailbox data export and permanent deletion.
-- [ ] Define retention periods for message bodies, summaries, drafts, and audit records.
-- [ ] Verify backups are encrypted, scheduled, retained, and restorable.
-- [ ] Verify access controls, session expiry, CSRF protection, and rate limits in the deployed environment.
-- [ ] Review the privacy notice against the exact deployed data flows and provider retention terms.
+- [ ] Configure the intended Google OAuth audience/publishing state and complete restricted-scope verification/security assessment requirements applicable to the deployment.
+- [ ] Complete a real Gmail OAuth authorization with offline access.
+- [ ] Verify refresh-token persistence across actual web-service and cron-process restarts.
+- [ ] Verify revocation and reauthorization behaviour using the real Google account.
 
 ### Integrations and correctness
 - [ ] Run end-to-end tests against a dedicated Gmail test mailbox.
-- [ ] Verify full sync pagination, the 90-day boundary, Spam/Trash handling, incremental history, cursor expiry, deletions, and duplicate prevention.
-- [ ] Verify live-thread freshness checks before creating replies.
-- [ ] Verify OpenAI structured output, refusal handling, timeout/retry behaviour, token/cost budgets, and model availability.
-- [ ] Verify Gmail API quota handling and transient-error backoff.
-- [ ] Verify email content cannot override system policy or trigger external actions.
-- [ ] Verify approval creates a Gmail Draft and never sends a message.
+- [ ] Verify full-sync pagination, 90-day boundary, Spam/Trash scope, history cursor expiry, message deletions and idempotent recovery against Gmail.
+- [ ] Verify Gmail Draft creation, stale-thread detection, concurrent approval and no-send behaviour on a real mailbox.
+- [ ] Verify OpenAI structured output, refusal handling, model availability, token/cost limits, retry and timeout behaviour using the configured API key.
+- [ ] Measure Gmail quota handling and transient-provider retry behaviour under realistic load.
 
-### Operations
-- [ ] Deploy the Render Blueprint and confirm all required secrets are set on both web and cron services.
-- [ ] Confirm the cron service is active and its next run is scheduled for 09:00 Asia/Kolkata (03:30 UTC).
-- [ ] Execute a controlled manual run and inspect logs, counters, audit events, and retry behaviour.
-- [ ] Verify a full scheduled run completes within the platform execution limit.
-- [ ] Configure alerting for failed/partial runs, stale runs, OAuth expiry, database connectivity, and missed schedules.
-- [ ] Test database restore and application recovery.
-- [ ] Confirm billing limits and resource sizing under realistic mailbox volume.
+### Data protection and privacy
+- [ ] Test export and deletion against a seeded staging database, including a Google token-revocation success and failure case.
+- [ ] Define the data retention period approved for the actual deployment. Current code does not automatically expire message content; deletion is user-initiated.
+- [ ] Perform an encryption-key rotation rehearsal on a verified staging backup, then verify that all services can decrypt the rotated data.
+- [ ] Review the privacy notice and data-processing terms against the exact deployed provider settings and jurisdiction.
+- [ ] Test reauthentication, session invalidation, CSRF and rate limits in the deployed environment.
+
+### Operations and recovery
+- [ ] Keep the existing Render deployment untouched until the owner authorizes a deployment change.
+- [ ] Verify the Render database plan's backup/PITR coverage, schedule and retention; no new backup service is provisioned by this branch.
+- [ ] Restore a production-like backup into an isolated database and verify schema plus decryption.
+- [ ] Configure an approved `OPS_WEBHOOK_URL` and verify delivery of safe partial/failure alerts.
+- [ ] Confirm the existing Render cron service is active and its next execution corresponds to 09:00 Asia/Kolkata (03:30 UTC). The dashboard scheduler-attestation flag defaults to false and must not be set true until this is verified.
+- [ ] Execute a controlled scheduled run and inspect run counters, audit events, logs, retry behaviour and runtime limits.
+- [ ] Validate hosting billing limits and resource sizing against realistic mailbox volume.
 
 ## Release policy
 
-Do not describe the system as production-ready until every mandatory live acceptance gate above has evidence. Do not enable automatic sending as part of this release. Any future send capability requires a separate threat model, explicit user opt-in, recipient and content checks, rate limits, auditability, and a kill switch.
+Do not describe the deployed service as production-ready until the applicable external acceptance gates above have evidence. Automatic sending remains out of scope. Any future send capability requires a separate threat model, explicit opt-in, recipient/content validation, strict rate limits, auditability, and an emergency kill switch.
