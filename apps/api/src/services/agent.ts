@@ -209,7 +209,11 @@ export async function runAgent(triggerType: 'scheduled' | 'manual' = 'scheduled'
 
     const synced = await syncMailbox();
     const analysis = await analyzePendingEmails(runId);
-    const status = analysis.errors > 0 ? 'partial' : 'succeeded';
+    const status = analysis.errors > 0 || analysis.autoSendFailures > 0 ? 'partial' : 'succeeded';
+    const runWarnings = [
+      analysis.errors ? `${analysis.errors} email(s) remain queued for retry.` : '',
+      analysis.autoSendFailures ? `${analysis.autoSendFailures} automatic send(s) require owner reconciliation.` : ''
+    ].filter(Boolean);
 
     await query(
       `UPDATE agent_runs
@@ -221,7 +225,7 @@ export async function runAgent(triggerType: 'scheduled' | 'manual' = 'scheduled'
         synced,
         analysis.analyzed,
         analysis.draftCount,
-        analysis.errors ? `${analysis.errors} email(s) remain queued for retry.` : null,
+        runWarnings.length ? runWarnings.join(' ') : null,
         runId
       ]
     );
@@ -251,7 +255,9 @@ export async function runAgent(triggerType: 'scheduled' | 'manual' = 'scheduled'
         analyzed: analysis.analyzed,
         errors: analysis.errors,
         batchSize: analysis.batchSize,
-        deadLettered: analysis.deadLettered
+        deadLettered: analysis.deadLettered,
+        automaticallySent: analysis.autoSentCount,
+        automaticSendReconciliationRequired: analysis.autoSendFailures
       });
     }
     return { status, synced, analyzed: analysis.analyzed, drafts: analysis.draftCount, automaticallySent: analysis.autoSentCount, automaticSendFailures: analysis.autoSendFailures, errors: analysis.errors };
