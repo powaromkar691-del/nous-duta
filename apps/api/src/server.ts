@@ -93,7 +93,7 @@ app.get('/ready', async (_req, res) => {
     await pool.query('SELECT 1');
     const migrations = await pool.query<{ name: string }>(
       'SELECT name FROM schema_migrations WHERE name = ANY($1::text[])',
-      [['001_init.sql', '002_reliability_and_consent.sql']]
+      [['001_init.sql', '002_reliability_and_consent.sql', '003_operational_indexes.sql']]
     );
     if (migrations.rowCount !== 2) {
       res.status(503).json({ ok: false, database: 'connected', migrations: 'pending' });
