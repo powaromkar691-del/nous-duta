@@ -2,13 +2,13 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, production-hardening]
   pull_request:
     branches: [main]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   quality:
-    name: Typecheck, tests and production build
+    name: Typecheck, tests, audit and production build
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
@@ -25,48 +25,70 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
-      - name: Install dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci --include=dev
-          else
-            npm install --include=dev
-          fi
-      - name: Apply compatible dependency security fixes
-        run: npm audit fix --include=dev || true
-      - name: Commit dependency lockfile updates
-        if: github.event_name == 'push'
-        run: |
-          git add package.json apps/api/package.json apps/web/package.json package-lock.json
-          if ! git diff --cached --quiet; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -m "build: refresh npm lockfile [skip ci]"
-            git push
-          fi
-      - name: Audit dependencies
-        run: |
-          npm audit --json > npm-audit.json || true
-          node --input-type=commonjs -e "
-            const report = require('./npm-audit.json');
-            const summary = report.metadata?.vulnerabilities ?? {};
-            console.log('Dependency audit summary:', JSON.stringify(summary, null, 2));
-            for (const [name, item] of Object.entries(report.vulnerabilities ?? {})) {
-              console.log([name, 'severity=' + item.severity, 'direct=' + item.isDirect, 'fix=' + JSON.stringify(item.fixAvailable)].join(' | '));
-            }
-            if ((summary.high ?? 0) > 0 || (summary.critical ?? 0) > 0) process.exit(1);
-          "
-      - name: Upload dependency audit report
-        if: always() && hashFiles('npm-audit.json') != ''
-        uses: actions/upload-artifact@v7
-        with:
-          name: nousduta-npm-audit
-          path: npm-audit.json
-          if-no-files-found: error
-          retention-days: 7
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci --include=dev
+      - name: Audit dependencies without mutating the lockfile
+        run: npm audit --audit-level=high
       - name: Type-check
         run: npm run typecheck
-      - name: Run tests
+      - name: Run unit tests
         run: npm test
       - name: Build production assets
         run: npm run build
+
+  database:
+    name: PostgreSQL migration integration
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nousduta
+          POSTGRES_PASSWORD: test-password
+          POSTGRES_DB: nousduta_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U nousduta -d nousduta_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://nousduta:test-password@localhost:5432/nousduta_test
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci --include=dev
+      - name: Apply database migrations
+        run: npm run db:migrate -w @nousduta/api
+      - name: Verify required schema
+        run: |
+          node --input-type=module <<'NODE'
+          import pg from 'pg';
+          const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+          await client.connect();
+          const result = await client.query("SELECT name FROM schema_migrations ORDER BY name");
+          const expected = ['001_init.sql', '002_reliability_and_consent.sql'];
+          const actual = result.rows.map((row) => row.name);
+          for (const migration of expected) {
+            if (!actual.includes(migration)) throw new Error('Missing migration: ' + migration);
+          }
+          const tables = await client.query(
+            "SELECT table_name FROM information_schema.tables WHERE table_schema='public'"
+          );
+          const required = ['oauth_connections', 'emails', 'proposed_drafts', 'agent_runs', 'audit_logs', 'ai_processing_consents'];
+          const present = new Set(tables.rows.map((row) => row.table_name));
+          for (const table of required) {
+            if (!present.has(table)) throw new Error('Missing table: ' + table);
+          }
+          console.log('PostgreSQL migrations and required tables verified.');
+          await client.end();
+          NODE

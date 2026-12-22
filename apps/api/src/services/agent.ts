@@ -118,6 +118,14 @@ export async function runAgent(triggerType: 'scheduled' | 'manual' = 'scheduled'
 
   const runId = randomUUID();
   try {
+    // The global advisory lock proves no other run currently owns the agent.
+    // Recover rows left running after a container/process was terminated.
+    await query(
+      `UPDATE agent_runs
+       SET status='failed',completed_at=COALESCE(completed_at,NOW()),
+           error_message=COALESCE(error_message,'Recovered after an interrupted worker process.')
+       WHERE status='running' AND started_at < NOW() - INTERVAL '2 hours'`
+    );
     await query(
       "INSERT INTO agent_runs (id,trigger_type,status) VALUES ($1,$2,'running')",
       [runId, triggerType]

@@ -7,7 +7,7 @@ services:
     buildCommand: npm ci --include=dev
     preDeployCommand: npm run db:migrate -w @nousduta/api
     startCommand: npm run start -w @nousduta/api
-    healthCheckPath: /health
+    healthCheckPath: /ready
     envVars:
       - key: NODE_ENV
         value: production

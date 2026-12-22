@@ -163,6 +163,36 @@ apiRouter.post('/drafts/:id/approve', async (req, res) => {
     }
 
     const gmail = await getGmailClient();
+
+    // Local synchronization may lag behind Gmail. Re-read the live thread
+    // immediately before approval to avoid replying to a superseded message.
+    const liveThread = await gmail.users.threads.get({
+      userId: 'me',
+      id: draft.thread_id,
+      format: 'metadata',
+      metadataHeaders: ['From', 'Date', 'Subject']
+    });
+    const liveMessages = liveThread.data.messages ?? [];
+    const latestLiveMessage = liveMessages.reduce((latest, current) =>
+      Number(current.internalDate ?? 0) > Number(latest.internalDate ?? 0) ? current : latest,
+      liveMessages[0]
+    );
+    if (
+      !latestLiveMessage ||
+      latestLiveMessage.id !== draft.original_message_id ||
+      latestLiveMessage.labelIds?.includes('SENT') ||
+      latestLiveMessage.labelIds?.includes('DRAFT')
+    ) {
+      await query(
+        "UPDATE proposed_drafts SET status='superseded',updated_at=NOW() WHERE id=$1 AND status='creating'",
+        [draft.id]
+      );
+      res.status(409).json({
+        error: 'The Gmail conversation has changed since this suggestion was prepared. The suggestion was marked as superseded.'
+      });
+      return;
+    }
+
     const raw = makeReplyRaw({
       to: draft.to_email,
       subject: draft.subject,

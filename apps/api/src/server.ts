@@ -58,10 +58,24 @@ const loginLimiter = rateLimit({
 });
 app.use('/api/auth/login', loginLimiter);
 
-app.get('/health', async (_req, res) => {
+// Liveness: process is running; independent of downstream dependencies.
+app.get('/health', (_req, res) => {
+  res.status(200).json({ ok: true, service: 'nousduta', timestamp: new Date().toISOString() });
+});
+
+// Readiness: traffic is accepted only after PostgreSQL and required migrations are ready.
+app.get('/ready', async (_req, res) => {
   try {
     await pool.query('SELECT 1');
-    res.json({ ok: true, service: 'nousduta', timestamp: new Date().toISOString() });
+    const migrations = await pool.query<{ name: string }>(
+      'SELECT name FROM schema_migrations WHERE name = ANY($1::text[])',
+      [['001_init.sql', '002_reliability_and_consent.sql']]
+    );
+    if (migrations.rowCount !== 2) {
+      res.status(503).json({ ok: false, database: 'connected', migrations: 'pending' });
+      return;
+    }
+    res.status(200).json({ ok: true, service: 'nousduta', database: 'ready', timestamp: new Date().toISOString() });
   } catch {
     res.status(503).json({ ok: false, database: 'unavailable' });
   }
