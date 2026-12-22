@@ -131,10 +131,19 @@ privacyRouter.get('/export', async (_req, res) => {
 
     await client.query('COMMIT');
     transactionOpen = false;
-    await query(
-      'INSERT INTO audit_logs (action,entity_type,details) VALUES ($1,$2,$3::jsonb)',
-      ['privacy.data_exported', 'privacy', JSON.stringify({ formatVersion: 1 })]
-    );
+    // The exported snapshot is already complete and committed. Audit logging is
+    // supplementary: its failure must never turn a valid export into truncated JSON.
+    try {
+      await query(
+        'INSERT INTO audit_logs (action,entity_type,details) VALUES ($1,$2,$3::jsonb)',
+        ['privacy.data_exported', 'privacy', JSON.stringify({ formatVersion: 1 })]
+      );
+    } catch (auditError) {
+      console.warn(
+        'Data export completed, but its audit event could not be written:',
+        auditError instanceof Error ? auditError.name : 'UnknownError'
+      );
+    }
     await writeChunk(res, '}');
     res.end();
   } catch (error) {
@@ -166,6 +175,7 @@ privacyRouter.post('/delete', async (req, res) => {
   const client = await pool.connect();
   let lockAcquired = false;
   let googleRevoked: boolean | null = null;
+  let localDeletionCommitted = false;
   try {
     // Coordinate with the worker's advisory lock. Never erase records while a
     // scheduled/manual run can still sync or write them back.
@@ -203,6 +213,7 @@ privacyRouter.post('/delete', async (req, res) => {
       [JSON.stringify({ googleTokenRevocationConfirmed: null, googleTokenRevocationAttempted: Boolean(tokenCredentials), localMailboxDataDeleted: true })]
     );
     await client.query('COMMIT');
+    localDeletionCommitted = true;
 
     // Google token revocation is external and cannot participate in the
     // PostgreSQL transaction. Complete local deletion first, then attempt it.
@@ -216,18 +227,36 @@ privacyRouter.post('/delete', async (req, res) => {
         googleRevoked = false;
         console.warn('Google token revocation could not be confirmed after local deletion.');
       }
-      await client.query(
-        `UPDATE audit_logs
-         SET details=jsonb_set(details,'{googleTokenRevocationConfirmed}',to_jsonb($1::boolean),true)
-         WHERE id=$2`,
-        [googleRevoked, deletionAudit.rows[0]?.id]
-      );
+      try {
+        await client.query(
+          `UPDATE audit_logs
+           SET details=jsonb_set(details,'{googleTokenRevocationConfirmed}',to_jsonb($1::boolean),true)
+           WHERE id=$2`,
+          [googleRevoked, deletionAudit.rows[0]?.id]
+        );
+      } catch (auditError) {
+        // Local deletion is irreversible at this point. Do not report a false
+        // deletion failure merely because the optional audit enrichment failed.
+        console.warn(
+          'Local data deletion completed, but Google revocation status could not be added to its audit event:',
+          auditError instanceof Error ? auditError.name : 'UnknownError'
+        );
+      }
     }
   } catch (error) {
-    await client.query('ROLLBACK').catch(() => undefined);
-    console.error('Local data deletion failed:', error instanceof Error ? error.name : 'UnknownError');
-    if (!res.headersSent) res.status(500).json({ error: 'Local data deletion could not be completed. No success was reported.' });
-    return;
+    if (localDeletionCommitted) {
+      // A post-commit failure cannot roll back local deletion. Preserve the
+      // successful outcome and surface only an operational warning.
+      console.error(
+        'Local data deletion was committed; a follow-up operation failed:',
+        error instanceof Error ? error.name : 'UnknownError'
+      );
+    } else {
+      await client.query('ROLLBACK').catch(() => undefined);
+      console.error('Local data deletion failed:', error instanceof Error ? error.name : 'UnknownError');
+      if (!res.headersSent) res.status(500).json({ error: 'Local data deletion could not be completed. No success was reported.' });
+      return;
+    }
   } finally {
     if (lockAcquired) await client.query('SELECT pg_advisory_unlock(97203421)').catch(() => undefined);
     client.release();
