@@ -1,4 +1,6 @@
 <div align="center">
+  <img src="assets/nousduta-mark.svg" alt="NousDūta — Intelligence in Motion" width="540" />
+  <br />
   <h1>NousDūta</h1>
   <p><strong>A more considered way to manage your inbox.</strong></p>
   <p>It keeps track of important conversations, remembers what needs follow-up, and prepares replies with the right context — while you get on with your day.</p>
@@ -16,9 +18,6 @@
   </p>
 </div>
 
-<p align="center">
-  <img src="assets/nousduta-orbit.gif" alt="A quiet golden pulse moving around the NousDūta signal core" width="720" />
-</p>
 
 > **The idea:** email should not become another job. NousDūta is a private, single-user assistant that turns a busy mailbox into a short, useful view of what matters — and leaves the final decision with you.
 
