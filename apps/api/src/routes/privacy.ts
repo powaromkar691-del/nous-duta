@@ -191,9 +191,26 @@ privacyRouter.post('/delete', async (req, res) => {
     );
     // Keep the token only in process memory until local deletion commits. This
     // makes local erasure independent of Google network availability.
-    const tokenCredentials = stored.rows[0]?.encrypted_tokens
-      ? JSON.parse(decrypt(stored.rows[0].encrypted_tokens))
-      : null;
+    let tokenCredentials: ReturnType<typeof JSON.parse> | null = null;
+    if (stored.rows[0]?.encrypted_tokens) {
+      try {
+        const decoded = JSON.parse(decrypt(stored.rows[0].encrypted_tokens));
+        if (decoded && typeof decoded === 'object' && !Array.isArray(decoded)) {
+          tokenCredentials = decoded;
+        } else {
+          googleRevoked = false;
+          console.warn('Stored Google credentials were invalid; local deletion will continue without a revocation attempt.');
+        }
+      } catch (error) {
+        // Local erasure must not depend on being able to decrypt credentials
+        // that are only needed for the optional Google revocation request.
+        googleRevoked = false;
+        console.warn(
+          'Stored Google credentials could not be decrypted; local deletion will continue:',
+          error instanceof Error ? error.name : 'UnknownError'
+        );
+      }
+    }
 
     await client.query('BEGIN');
     await client.query('DELETE FROM emails');
@@ -227,6 +244,8 @@ privacyRouter.post('/delete', async (req, res) => {
         googleRevoked = false;
         console.warn('Google token revocation could not be confirmed after local deletion.');
       }
+    }
+    if (googleRevoked !== null) {
       try {
         await client.query(
           `UPDATE audit_logs
