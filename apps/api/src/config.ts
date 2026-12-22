@@ -36,7 +36,7 @@ if (!parsed.success) {
 }
 
 const encryptionKey = Buffer.from(parsed.data.TOKEN_ENCRYPTION_KEY, 'base64');
-if (encryptionKey.length !== 32) {
+if (encryptionKey.length !== 32 || encryptionKey.toString('base64') !== parsed.data.TOKEN_ENCRYPTION_KEY) {
   throw new Error('TOKEN_ENCRYPTION_KEY must be a base64-encoded 32-byte key.');
 }
 
@@ -46,6 +46,12 @@ if (parsed.data.NODE_ENV === 'production' && parsed.data.SERVICE_ROLE === 'web' 
 }
 if (parsed.data.NODE_ENV === 'production' && parsed.data.SERVICE_ROLE === 'web' && parsed.data.GOOGLE_REDIRECT_URI.startsWith('http://')) {
   throw new Error('GOOGLE_REDIRECT_URI must use HTTPS in production.');
+}
+if (parsed.data.NODE_ENV === 'production' && parsed.data.OPS_WEBHOOK_URL) {
+  const webhookUrl = new URL(parsed.data.OPS_WEBHOOK_URL);
+  if (webhookUrl.protocol !== 'https:' || webhookUrl.username || webhookUrl.password) {
+    throw new Error('OPS_WEBHOOK_URL must be an HTTPS URL without embedded credentials in production.');
+  }
 }
 
 export const env = {
