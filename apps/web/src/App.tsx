@@ -479,7 +479,7 @@ function SettingsView({ settings, onConnect, onRevokeConsent, onExportData, onDe
       </label>
       <label className="automation-field">Exact recipient addresses allowed for automatic replies
         <textarea rows={4} value={recipientsText} onChange={(event) => setRecipientsText(event.target.value)} placeholder="person@example.com&#10;colleague@example.com" />
-        <small>One address per line (commas or semicolons also work). Replies to any other address stay in Draft approvals.</small>
+        <small>One address per line (commas or semicolons also work). Both the original sender and actual Reply-To/From recipient must be allowlisted; include both if they differ.</small>
       </label>
       <div className="automation-field"><span>Categories eligible for automatic replies</span>
         <div className="automation-category-list">
