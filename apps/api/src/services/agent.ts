@@ -138,7 +138,7 @@ async function analyzePendingEmails(runId: string) {
     // Do not log full rejection objects; provider errors can contain message metadata.
     console.error(`${errors.length} email(s) could not be analysed in run ${runId}; ${deadLettered} moved to the dead-letter queue.`);
   }
-  return { analyzed, draftCount, errors: errors.length, queued: pending.rows.length, deadLettered };
+  return { analyzed, draftCount, errors: errors.length, batchSize: pending.rows.length, deadLettered };
 }
 
 export async function runAgent(triggerType: 'scheduled' | 'manual' = 'scheduled') {
@@ -214,7 +214,8 @@ export async function runAgent(triggerType: 'scheduled' | 'manual' = 'scheduled'
           analyzed: analysis.analyzed,
           drafts: analysis.draftCount,
           errors: analysis.errors,
-          queued: analysis.queued
+          batchSize: analysis.batchSize,
+          deadLettered: analysis.deadLettered
         })
       ]
     );
@@ -224,7 +225,8 @@ export async function runAgent(triggerType: 'scheduled' | 'manual' = 'scheduled'
         synced,
         analyzed: analysis.analyzed,
         errors: analysis.errors,
-        queued: analysis.queued
+        batchSize: analysis.batchSize,
+        deadLettered: analysis.deadLettered
       });
     }
     return { status, synced, analyzed: analysis.analyzed, drafts: analysis.draftCount, errors: analysis.errors };
