@@ -47,10 +47,13 @@ apiRouter.get('/dashboard', async (_req, res) => {
 });
 
 apiRouter.get('/emails', async (req, res) => {
-  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
+  const requestedLimit = Number(req.query.limit);
+  const requestedOffset = Number(req.query.offset);
+  const limit = Number.isFinite(requestedLimit) ? Math.min(100, Math.max(1, Math.trunc(requestedLimit))) : 50;
+  const offset = Number.isFinite(requestedOffset) ? Math.min(1_000_000, Math.max(0, Math.trunc(requestedOffset))) : 0;
   const result = await query(
     `SELECT gmail_message_id,thread_id,from_name,from_email,to_email,subject,received_at,label_ids,category,priority,requires_reply,is_bounce,analysis_state,analysis_attempts,last_analysis_error,
-       encrypted_content,encrypted_analysis FROM emails ORDER BY received_at DESC NULLS LAST,gmail_message_id DESC LIMIT $1`, [limit]
+       encrypted_content,encrypted_analysis FROM emails ORDER BY received_at DESC NULLS LAST,gmail_message_id DESC LIMIT $1 OFFSET $2`, [limit, offset]
   );
   res.json(result.rows.map((row) => {
     const content = row.encrypted_content ? JSON.parse(decrypt(row.encrypted_content)) : { body: '', snippet: '' };
