@@ -132,9 +132,11 @@ async function fullSync(
       // If the initial scan outlives Gmail's history window, restart it from a new cursor.
       const freshProfile = await gmail.users.getProfile({ userId: 'me' });
       await query(
-        `UPDATE oauth_connections SET sync_start_history_id=$1,sync_after_date=NULL,full_sync_page_token=NULL,
-           initial_sync_complete=FALSE,updated_at=NOW() WHERE id='primary'`,
-        [freshProfile.data.historyId ?? null]
+        `UPDATE oauth_connections
+         SET sync_start_history_id=$1,sync_after_date=$2,full_sync_page_token=NULL,
+             initial_sync_complete=FALSE,updated_at=NOW()
+         WHERE id='primary'`,
+        [freshProfile.data.historyId ?? null, syncAfterDate]
       );
       return count;
     }
