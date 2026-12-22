@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Activity, AlertTriangle, ArrowDownRight, ArrowUpRight, Bell, Check, CheckCircle2,
   ChevronDown, CircleHelp, Clock3, Cloud, Command, Download, FilePenLine, Inbox, LayoutDashboard,
@@ -54,7 +54,7 @@ function Badge({ children, tone = 'neutral' }: { children: ReactNode; tone?: str
   return <span className={`badge badge-${tone}`}>{children}</span>;
 }
 function Button({ children, onClick, variant = 'primary', disabled = false, className = '' }: { children: ReactNode; onClick?: () => void; variant?: 'primary' | 'secondary' | 'ghost' | 'danger'; disabled?: boolean; className?: string }) {
-  return <button className={`btn btn-sm button button-${variant} ${className}`} disabled={disabled} onClick={onClick}>{children}</button>;
+  return <button type="button" className={`button button-${variant} ${className}`} disabled={disabled} onClick={onClick}>{children}</button>;
 }
 
 export default function App() {
@@ -78,6 +78,9 @@ export default function App() {
   const [showDeleteData, setShowDeleteData] = useState(false);
   const [deleteConfirmation, setDeleteConfirmation] = useState('');
   const [deletePassword, setDeletePassword] = useState('');
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const toastTimer = useRef<number | undefined>(undefined);
 
   const loadWorkspace = useCallback(async () => {
     const [summary, emailRows, draftRows, runRows, activityRows, settingsRow] = await Promise.all([
@@ -116,19 +119,52 @@ export default function App() {
   useEffect(() => {
     if (!mobileNav) return;
     const previousOverflow = document.body.style.overflow;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     document.body.style.overflow = 'hidden';
-    function closeOnEscape(event: KeyboardEvent) {
-      if (event.key === 'Escape') setMobileNav(false);
+    const focusable = () => Array.from(sidebarRef.current?.querySelectorAll<HTMLElement>(
+      'button:not(:disabled), a[href], input:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+    ) ?? []).filter((element) => element.getClientRects().length > 0);
+    const initialTarget = sidebarRef.current?.querySelector<HTMLElement>('.sidebar-close, .nav-link');
+    initialTarget?.focus();
+    function closeOnKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') { event.preventDefault(); setMobileNav(false); return; }
+      if (event.key !== 'Tab') return;
+      const elements = focusable();
+      if (!elements.length) { event.preventDefault(); return; }
+      const first = elements[0];
+      const last = elements[elements.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !sidebarRef.current?.contains(document.activeElement))) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !sidebarRef.current?.contains(document.activeElement))) {
+        event.preventDefault(); first.focus();
+      }
     }
-    window.addEventListener('keydown', closeOnEscape);
+    function closeOnResize() { if (window.innerWidth > 680) setMobileNav(false); }
+    window.addEventListener('keydown', closeOnKeyDown);
+    window.addEventListener('resize', closeOnResize);
     return () => {
       document.body.style.overflow = previousOverflow;
-      window.removeEventListener('keydown', closeOnEscape);
+      window.removeEventListener('keydown', closeOnKeyDown);
+      window.removeEventListener('resize', closeOnResize);
+      if (previousFocus?.isConnected) previousFocus.focus();
+      else menuButtonRef.current?.focus();
     };
   }, [mobileNav]);
 
-  const notify = (text: string) => { setMessage(text); setError(''); window.setTimeout(() => setMessage(''), 4500); };
-  const reportError = (reason: unknown) => { setError(reason instanceof Error ? reason.message : 'Something went wrong.'); setMessage(''); };
+  useEffect(() => () => {
+    if (toastTimer.current !== undefined) window.clearTimeout(toastTimer.current);
+  }, []);
+
+  const notify = (text: string) => {
+    if (toastTimer.current !== undefined) window.clearTimeout(toastTimer.current);
+    setMessage(text); setError('');
+    toastTimer.current = window.setTimeout(() => { setMessage(''); toastTimer.current = undefined; }, 4500);
+  };
+  const reportError = (reason: unknown) => {
+    if (toastTimer.current !== undefined) window.clearTimeout(toastTimer.current);
+    toastTimer.current = undefined;
+    setError(reason instanceof Error ? reason.message : 'Something went wrong.'); setMessage('');
+  };
 
   function openGmailConsent() {
     setConsentChecked(false);
@@ -322,7 +358,7 @@ export default function App() {
 
   return <div className="app-shell">
     {mobileNav && <button className="sidebar-backdrop" type="button" aria-label="Close navigation menu" onClick={() => setMobileNav(false)} />}
-    <aside id="workspace-sidebar" className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`} aria-label="Workspace navigation">
+    <aside ref={sidebarRef} id="workspace-sidebar" className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`} aria-label="Workspace navigation" tabIndex={-1}>
       <div className="brand"><div className="brand-mark"><Sparkles size={19} /></div><div><strong>NousDūta</strong><span>PERSONAL AGENT</span></div><button className="icon-button sidebar-close" type="button" aria-label="Close navigation" onClick={() => setMobileNav(false)}><X size={18} /></button></div>
       <div className="workspace-label">WORKSPACE</div>
       <nav className="side-nav">{nav.map((item) => {
@@ -340,9 +376,9 @@ export default function App() {
       <div className="profile-row"><div className="avatar avatar-user">{initials(gmail?.email || 'Owner')}</div><div className="profile-text"><strong>Personal workspace</strong><span title={gmail?.email || 'Owner access'}>{gmail?.email || 'Owner access'}</span></div><button className="icon-button" type="button" aria-label="Sign out" title="Sign out" onClick={logout} disabled={busy}><LogOut size={17} /></button></div>
     </aside>
 
-    <main className="main-area">
+    <main className="main-area" inert={mobileNav}>
       <header className="topbar">
-        <div className="topbar-left"><button className="icon-button menu-button" type="button" aria-label="Open navigation menu" aria-controls="workspace-sidebar" aria-expanded={mobileNav} onClick={() => setMobileNav(true)}><Menu size={20} /></button><div className="breadcrumb">Workspace <span>/</span> <strong>{activeItem?.label}</strong></div></div>
+        <div className="topbar-left"><button ref={menuButtonRef} className="icon-button menu-button" type="button" aria-label="Open navigation menu" aria-controls="workspace-sidebar" aria-expanded={mobileNav} onClick={() => setMobileNav(true)}><Menu size={20} /></button><div className="breadcrumb">Workspace <span>/</span> <strong>{activeItem?.label}</strong></div></div>
         <div className="topbar-actions"><div className="schedule-pill" title={settings?.scheduleConfigured ? 'Cloud schedule attested' : 'Cloud schedule not yet verified'}><span className={`status-dot ${settings?.scheduleConfigured ? 'online' : ''}`} /><span>{settings?.scheduleConfigured ? 'Daily run' : 'Schedule'}</span><b>{settings?.scheduleConfigured ? `${scheduledTime} ${scheduleTimezone}` : 'Not verified'}</b></div><button className="icon-button" type="button" aria-label="Refresh workspace" title="Refresh" onClick={refresh} disabled={busy}><RefreshCw size={17} className={busy ? 'spin' : ''} /></button><div className="avatar avatar-user top-avatar">{initials(gmail?.email || 'Owner')}</div></div>
       </header>
       {(message || error) && <div className={`toast ${error ? 'toast-error' : ''}`} role={error ? 'alert' : 'status'} aria-live={error ? 'assertive' : 'polite'}><span>{error || message}</span><button type="button" aria-label="Dismiss notification" onClick={() => { setMessage(''); setError(''); }}><X size={15} /></button></div>}
@@ -400,8 +436,8 @@ function DashboardView({ dashboard, onNavigate, onRefresh, onRun, busy, autoSend
       <div className="panel recent-panel"><div className="panel-heading"><div><h3>Recent conversations</h3><p>What has recently landed in your mailbox</p></div><button className="text-link" onClick={() => onNavigate('emails')}>View all <ArrowUpRight size={14} /></button></div>
         {dashboard?.recentEmails?.length ? <div className="recent-list">{dashboard.recentEmails.map((email) => <EmailRow key={email.gmail_message_id} email={email} />)}</div> : <EmptyState icon={Inbox} title="Your inbox is waiting" detail="Connect Gmail and run the first scan to see your email intelligence here." />}
       </div>
-      <div className="panel agent-panel"><div className="panel-heading"><div><h3>Agent status</h3><p>Cloud automation health</p></div><Badge tone={dashboard?.schedule.enabled ? 'green' : 'neutral'}>{dashboard?.schedule.enabled ? 'Cloud schedule' : 'Local preview'}</Badge></div>
-        <div className="agent-status-main"><div className="agent-status-icon"><Cloud size={22} /></div><div><strong>{dashboard?.schedule.enabled ? 'Automation configured' : 'Deployment required'}</strong><span>{dashboard?.schedule.enabled ? 'Worker scheduled independently of your PC' : 'The daily job activates after cloud deployment'}</span></div></div>
+      <div className="panel agent-panel"><div className="panel-heading"><div><h3>Agent status</h3><p>Cloud automation health</p></div><Badge tone={dashboard?.schedule.enabled ? 'green' : 'neutral'}>{dashboard?.schedule.enabled ? 'Cloud schedule' : 'Not verified'}</Badge></div>
+        <div className="agent-status-main"><div className="agent-status-icon"><Cloud size={22} /></div><div><strong>{dashboard?.schedule.enabled ? 'Automation configured' : 'Schedule not verified'}</strong><span>{dashboard?.schedule.enabled ? 'Worker schedule has been attested' : 'Verify the cloud scheduler before relying on daily runs'}</span></div></div>
         <div className="agent-detail"><span>Daily execution</span><b>{schedule?.enabled ? `${schedule.time} ${schedule.timezone}` : 'Not verified'}</b></div><div className="agent-detail"><span>Sending policy</span><Badge tone={autoSendEnabled ? 'green' : 'blue'}>{autoSendEnabled ? 'Owner opt-in enabled' : 'Manual review'}</Badge></div><div className="agent-detail"><span>Latest run</span><b>{recentRuns[0] ? formatDate(recentRuns[0].started_at) : 'Not run yet'}</b></div>
         <div className="agent-note"><ShieldCheck size={16} /><span>{autoSendEnabled ? 'Only replies that meet the owner’s recipient, category, confidence and rate-limit rules may be sent. Other replies remain for review.' : 'Replies are saved for review. Automatic sending remains disabled until the owner explicitly enables it in Settings.'} Delete, archive and forwarding actions are unavailable.</span></div><button className="panel-bottom-link" onClick={() => onNavigate('settings')}>Manage agent settings <ArrowUpRight size={14} /></button>
       </div>
@@ -540,8 +576,8 @@ function SettingsView({ settings, onConnect, onRevokeConsent, onExportData, onDe
   return <section className="page-content"><div className="page-heading"><div><div className="eyebrow">CONFIGURATION</div><h1>Agent settings<span className="heading-period">.</span></h1><p>Mailbox connection, schedule and the guardrails that govern the agent.</p></div><Button variant="secondary" onClick={onRefresh} disabled={busy}><RefreshCw size={15} /> Refresh status</Button></div>
     <div className="settings-grid">
       <div className="panel setting-card"><div className="setting-icon"><Mail size={19} /></div><div className="setting-title"><h3>Gmail connection</h3><Badge tone={connected ? 'green' : 'orange'}>{connected ? 'Connected' : 'Not connected'}</Badge></div><p>{settings?.connection?.email || 'Connect a Google account to allow mailbox analysis and draft creation.'}</p><div className="setting-foot">{connected ? `Initial scan ${settings?.connection?.initial_sync_complete ? 'completed' : 'pending'} · Last sync ${formatDate(settings?.connection?.last_synced_at)}` : 'OAuth uses offline access so cloud runs can work while you are away.'}</div><Button variant="secondary" onClick={onConnect}>{connected ? 'Reconnect Gmail' : 'Connect Gmail'} <ArrowUpRight size={15} /></Button></div>
-      <div className="panel setting-card"><div className="setting-icon"><Clock3 size={19} /></div><div className="setting-title"><h3>Daily automation</h3><Badge tone={settings?.scheduleConfigured ? 'green' : 'orange'}>{settings?.scheduleConfigured ? 'Enabled' : 'Not verified'}</Badge></div><p>Scheduled execution is handled by the cloud scheduler, not by a timer on your laptop. The dashboard shows enabled only after the deployment explicitly confirms the schedule.</p><div className="schedule-detail"><span>India time</span><b>{settings?.scheduledTime || '09:00'} · {settings?.timezone || 'Asia/Kolkata'}</b><span>UTC cron expression</span><b className="mono">{settings?.cronUtc || '30 3 * * *'}</b></div><Button variant="secondary" onClick={onRun} disabled={busy || !connected || !settings?.aiProcessingConsent}>Run agent now <Zap size={15} /></Button></div>
-      <div className="panel setting-card"><div className="setting-icon"><ShieldCheck size={19} /></div><div className="setting-title"><h3>Approval and safety</h3><Badge tone={autoSend?.enabled ? 'green' : 'blue'}>{autoSend?.enabled ? 'Owner opt-in active' : 'Review-first'}</Badge></div><p>Manual review remains the default. Only replies that pass every owner-defined rule can be sent automatically.</p><div className="capability-list"><span><CheckCircle2 size={15} /> Read and classify email</span><span><CheckCircle2 size={15} /> Create a Gmail draft after approval</span><span><CheckCircle2 size={15} /> Owner-authorized automatic replies</span><span><X size={15} /> Delete, archive or forward messages</span></div></div>
+      <div className="panel setting-card"><div className="setting-icon"><Clock3 size={19} /></div><div className="setting-title"><h3>Daily automation</h3><Badge tone={settings?.scheduleConfigured ? 'green' : 'orange'}>{settings?.scheduleConfigured ? 'Enabled' : 'Not verified'}</Badge></div><p>Scheduled execution is handled by the cloud scheduler, not by a timer on your laptop. The dashboard shows enabled only after the deployment explicitly confirms the schedule.</p><div className="schedule-detail"><span>Local schedule time</span><b>{settings?.scheduledTime || '09:00'} · {settings?.timezone || 'Asia/Kolkata'}</b><span>UTC cron expression</span><b className="mono">{settings?.cronUtc || '30 3 * * *'}</b></div><Button variant="secondary" onClick={onRun} disabled={busy || !connected || !settings?.aiProcessingConsent}>Run agent now <Zap size={15} /></Button></div>
+      <div className="panel setting-card"><div className="setting-icon"><ShieldCheck size={19} /></div><div className="setting-title"><h3>Approval and safety</h3><Badge tone={autoSend?.enabled ? 'green' : 'blue'}>{autoSend?.enabled ? 'Owner opt-in active' : 'Review-first'}</Badge></div><p>Manual review remains the default. Only replies that pass every owner-defined rule can be sent automatically.</p><div className="capability-list"><span><CheckCircle2 size={15} /> Read and classify email</span><span><CheckCircle2 size={15} /> Create a Gmail draft after approval</span><span><Send size={15} /> Optional owner-authorized automatic replies · {autoSend?.enabled ? 'Enabled' : 'Disabled'}</span><span><X size={15} /> Delete, archive or forward messages</span></div></div>
       <div className="panel setting-card"><div className="setting-icon"><Sparkles size={19} /></div><div className="setting-title"><h3>Intelligence settings</h3><Badge>OpenAI</Badge></div><p>AI analyses email content for priority, summaries, actions, bounce notifications and reply suggestions.</p><div className="schedule-detail"><span>Historical scan window</span><b>{settings?.initialSyncDays ?? 90} days</b><span>Maximum AI messages per run</span><b>{settings?.maxAiEmailsPerRun ?? 250}</b><span>Sending policy</span><b>{autoSend?.enabled ? 'Owner opt-in' : 'Approval required'}</b></div></div>
     </div>
 
@@ -639,7 +675,7 @@ function DeleteDataModal({ confirmation, password, busy, error, onConfirmationCh
       <div className="consent-icon"><Trash2 size={23} /></div>
       <div className="eyebrow">PERMANENT ACCOUNT DATA REMOVAL</div>
       <h2 id="delete-data-title">Delete the data NousDūta stores.</h2>
-      <p>This removes locally stored mailbox content, AI analysis, suggested drafts, OAuth credentials, execution history, consent records and active sessions. NousDūta will attempt to revoke Google access.</p>
+      <p>This removes locally stored mailbox content, AI analysis, suggested drafts, automatic-reply settings, OAuth credentials, execution history, consent records and active sessions. NousDūta will attempt to revoke Google access.</p>
       <p><strong>This does not delete messages or existing drafts inside Gmail.</strong> If Google cannot confirm token revocation, you will need to revoke access in your Google Account settings.</p>
       <label htmlFor="delete-confirmation">Type <code>DELETE_MY_DATA</code> to confirm</label>
       <input
