@@ -45,6 +45,7 @@ describe('automatic send policy', () => {
   });
   it('requires at least 95 percent model confidence', () => {
     expect(evaluateAutoSendPolicy({ ...valid, confidence: 0.9499 }).reason).toBe('confidence_below_threshold');
+    expect(evaluateAutoSendPolicy({ ...valid, confidence: 1.01 }).reason).toBe('confidence_below_threshold');
   });
   it('enforces a rolling 24-hour sending cap', () => {
     expect(evaluateAutoSendPolicy({ ...valid, sentLast24Hours: 5 }).reason).toBe('daily_limit_reached');
