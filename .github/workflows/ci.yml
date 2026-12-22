@@ -76,7 +76,7 @@ jobs:
           const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
           await client.connect();
           const result = await client.query("SELECT name FROM schema_migrations ORDER BY name");
-          const expected = ['001_init.sql', '002_reliability_and_consent.sql', '003_operational_indexes.sql', '004_analysis_retry_queue.sql'];
+          const expected = ['001_init.sql', '002_reliability_and_consent.sql', '003_operational_indexes.sql', '004_analysis_retry_queue.sql', '005_optional_auto_send.sql'];
           const actual = result.rows.map((row) => row.name);
           for (const migration of expected) {
             if (!actual.includes(migration)) throw new Error('Missing migration: ' + migration);
@@ -84,11 +84,18 @@ jobs:
           const tables = await client.query(
             "SELECT table_name FROM information_schema.tables WHERE table_schema='public'"
           );
-          const required = ['oauth_connections', 'emails', 'proposed_drafts', 'agent_runs', 'audit_logs', 'ai_processing_consents'];
+          const required = ['oauth_connections', 'emails', 'proposed_drafts', 'agent_runs', 'audit_logs', 'ai_processing_consents', 'sending_automation_settings'];
           const present = new Set(tables.rows.map((row) => row.table_name));
           for (const table of required) {
             if (!present.has(table)) throw new Error('Missing table: ' + table);
           }
-          console.log('PostgreSQL migrations and required tables verified.');
+          const draftColumns = await client.query(
+            "SELECT column_name FROM information_schema.columns WHERE table_name='proposed_drafts'"
+          );
+          const draftColumnNames = new Set(draftColumns.rows.map((row) => row.column_name));
+          for (const column of ['gmail_sent_message_id', 'sent_at']) {
+            if (!draftColumnNames.has(column)) throw new Error('Missing proposed_drafts column: ' + column);
+          }
+          console.log('PostgreSQL migrations, automatic-send settings and send tracking verified.');
           await client.end();
           NODE
