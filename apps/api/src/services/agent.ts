@@ -121,26 +121,35 @@ export async function runAgent(triggerType: 'scheduled' | 'manual' = 'scheduled'
   try {
     // The global advisory lock proves no other run currently owns the agent.
     // Recover rows left running after a container/process was terminated.
-    await query(
+    const recovered = await query(
       `UPDATE agent_runs
        SET status='failed',completed_at=COALESCE(completed_at,NOW()),
            error_message=COALESCE(error_message,'Recovered after an interrupted worker process.')
        WHERE status='running' AND started_at < NOW() - INTERVAL '2 hours'`
     );
-    await query(
-      "INSERT INTO agent_runs (id,trigger_type,status) VALUES ($1,$2,'running')",
-      [runId, triggerType]
-    );
+    if (recovered.rowCount) {
+      await notifyOps('agent.run.failed', {
+        recoveryCount: recovered.rowCount,
+        reason: 'stale_running_records_recovered'
+      });
+    }
 
     const [consent, connection] = await Promise.all([
       query("SELECT accepted_at FROM ai_processing_consents WHERE id='primary'"),
       query("SELECT 1 FROM oauth_connections WHERE id='primary'")
     ]);
+    // Do not create a run-history row when the account is disconnected or
+    // consent has been revoked. This also ensures a cron invocation after
+    // account deletion cannot recreate local records.
     if (!consent.rows[0]?.accepted_at || !connection.rowCount) {
-      const reason = !connection.rowCount ? 'Waiting for Gmail to be connected.' : 'Waiting for AI processing consent.';
-      await query("UPDATE agent_runs SET status='skipped',completed_at=NOW(),error_message=$1 WHERE id=$2", [reason, runId]);
+      console.log(!connection.rowCount ? 'Agent skipped: Gmail is not connected.' : 'Agent skipped: AI processing consent is not active.');
       return { status: 'skipped', synced: 0, analyzed: 0, drafts: 0, errors: 0 };
     }
+
+    await query(
+      "INSERT INTO agent_runs (id,trigger_type,status) VALUES ($1,$2,'running')",
+      [runId, triggerType]
+    );
 
     const synced = await syncMailbox();
     const analysis = await analyzePendingEmails(runId);
