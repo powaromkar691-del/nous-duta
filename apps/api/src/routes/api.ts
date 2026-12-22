@@ -173,10 +173,9 @@ apiRouter.post('/drafts/:id/approve', async (req, res) => {
       metadataHeaders: ['From', 'Date', 'Subject']
     });
     const liveMessages = liveThread.data.messages ?? [];
-    const latestLiveMessage = liveMessages.reduce((latest, current) =>
-      Number(current.internalDate ?? 0) > Number(latest.internalDate ?? 0) ? current : latest,
-      liveMessages[0]
-    );
+    const latestLiveMessage = [...liveMessages].sort(
+      (a, b) => Number(b.internalDate ?? 0) - Number(a.internalDate ?? 0)
+    )[0];
     if (
       !latestLiveMessage ||
       latestLiveMessage.id !== draft.original_message_id ||
