@@ -1,0 +1,207 @@
+import { Router, type Response } from 'express';
+import { once } from 'node:events';
+import { google } from 'googleapis';
+import { z } from 'zod';
+import { env } from '../config.js';
+import { pool, query } from '../db.js';
+import { decrypt, safeStringEqual } from '../security.js';
+import { requireAuth } from '../middleware/auth.js';
+
+export const privacyRouter = Router();
+privacyRouter.use(requireAuth);
+
+const pageSize = 250;
+
+async function writeChunk(res: Response, chunk: string) {
+  if (!res.write(chunk)) await once(res, 'drain');
+}
+
+async function writeJsonArray<T>(
+  res: Response,
+  loadPage: (offset: number) => Promise<T[]>,
+  transform: (row: T) => unknown
+) {
+  await writeChunk(res, '[');
+  let offset = 0;
+  let first = true;
+  while (true) {
+    const rows = await loadPage(offset);
+    for (const row of rows) {
+      if (!first) await writeChunk(res, ',');
+      await writeChunk(res, JSON.stringify(transform(row)));
+      first = false;
+    }
+    if (rows.length < pageSize) break;
+    offset += rows.length;
+  }
+  await writeChunk(res, ']');
+}
+
+function decodeEncryptedJson(value: string | null | undefined) {
+  if (!value) return null;
+  try {
+    return JSON.parse(decrypt(value));
+  } catch {
+    return { unavailable: true, reason: 'This record could not be decrypted with the current encryption key.' };
+  }
+}
+
+privacyRouter.get('/export', async (_req, res) => {
+  try {
+    const [connection, consent] = await Promise.all([
+      query("SELECT email,last_synced_at,initial_sync_complete,connected_at FROM oauth_connections WHERE id='primary'"),
+      query("SELECT accepted_at,policy_version,updated_at FROM ai_processing_consents WHERE id='primary'")
+    ]);
+
+    res.status(200);
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store, private');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', `attachment; filename="nousduta-data-export-${new Date().toISOString().slice(0, 10)}.json"`);
+
+    await writeChunk(res, JSON.stringify({
+      product: 'NousDūta',
+      formatVersion: 1,
+      exportedAt: new Date().toISOString(),
+      note: 'OAuth access and refresh tokens, session cookies, and encryption keys are intentionally excluded.',
+      connection: connection.rows[0] ?? null,
+      aiProcessingConsent: consent.rows[0] ?? null,
+      emails: null,
+      drafts: null,
+      agentRuns: null,
+      auditLogs: null
+    }).replace(/,"emails":null,"drafts":null,"agentRuns":null,"auditLogs":null}$/, ',"emails":'));
+
+    await writeJsonArray(
+      res,
+      async (offset) => {
+        const result = await query<Record<string, unknown>>(
+          `SELECT gmail_message_id,thread_id,from_name,from_email,reply_to_email,to_email,subject,
+                  message_id_header,references_header,received_at,label_ids,is_inbound,is_bounce,
+                  encrypted_content,encrypted_analysis,category,priority,requires_reply,analyzed_at,created_at,updated_at
+           FROM emails ORDER BY gmail_message_id LIMIT $1 OFFSET $2`,
+          [pageSize, offset]
+        );
+        return result.rows;
+      },
+      (row) => {
+        const { encrypted_content, encrypted_analysis, ...safe } = row;
+        return {
+          ...safe,
+          content: decodeEncryptedJson(typeof encrypted_content === 'string' ? encrypted_content : null),
+          analysis: decodeEncryptedJson(typeof encrypted_analysis === 'string' ? encrypted_analysis : null)
+        };
+      }
+    );
+
+    await writeChunk(res, ',"drafts":');
+    await writeJsonArray(
+      res,
+      async (offset) => {
+        const result = await query<Record<string, unknown>>(
+          `SELECT id,original_message_id,thread_id,to_email,subject,status,gmail_draft_id,created_at,updated_at,encrypted_body
+           FROM proposed_drafts ORDER BY created_at,id LIMIT $1 OFFSET $2`,
+          [pageSize, offset]
+        );
+        return result.rows;
+      },
+      (row) => {
+        const { encrypted_body, ...safe } = row;
+        return { ...safe, body: decodeEncryptedJson(typeof encrypted_body === 'string' ? encrypted_body : null) };
+      }
+    );
+
+    await writeChunk(res, ',"agentRuns":');
+    await writeJsonArray(
+      res,
+      async (offset) => (await query<Record<string, unknown>>(
+        'SELECT id,trigger_type,status,started_at,completed_at,synced_count,analyzed_count,drafts_created,error_message FROM agent_runs ORDER BY started_at,id LIMIT $1 OFFSET $2',
+        [pageSize, offset]
+      )).rows,
+      (row) => row
+    );
+
+    await writeChunk(res, ',"auditLogs":');
+    await writeJsonArray(
+      res,
+      async (offset) => (await query<Record<string, unknown>>(
+        'SELECT id,action,entity_type,entity_id,details,created_at FROM audit_logs ORDER BY id LIMIT $1 OFFSET $2',
+        [pageSize, offset]
+      )).rows,
+      (row) => row
+    );
+    await writeChunk(res, '}');
+    res.end();
+  } catch (error) {
+    console.error('Privacy export failed:', error instanceof Error ? error.name : 'UnknownError');
+    if (!res.headersSent) res.status(500).json({ error: 'The data export could not be completed.' });
+    else res.destroy();
+  }
+});
+
+const deleteSchema = z.object({
+  confirmation: z.literal('DELETE_MY_DATA'),
+  password: z.string().min(1).max(512)
+});
+
+privacyRouter.post('/delete', async (req, res) => {
+  const parsed = deleteSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Type DELETE_MY_DATA exactly and provide your workspace password.' });
+    return;
+  }
+  if (!safeStringEqual(parsed.data.password, env.DASHBOARD_PASSWORD)) {
+    res.status(403).json({ error: 'Workspace password was not accepted.' });
+    return;
+  }
+
+  let googleRevoked: boolean | null = null;
+  const stored = await query<{ encrypted_tokens: string }>(
+    "SELECT encrypted_tokens FROM oauth_connections WHERE id='primary'"
+  );
+  if (stored.rows[0]?.encrypted_tokens) {
+    try {
+      const credentials = JSON.parse(decrypt(stored.rows[0].encrypted_tokens));
+      const oauth = new google.auth.OAuth2(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET, env.GOOGLE_REDIRECT_URI);
+      oauth.setCredentials(credentials);
+      await oauth.revokeCredentials();
+      googleRevoked = true;
+    } catch {
+      googleRevoked = false;
+      console.warn('Google token revocation could not be confirmed; local deletion will continue.');
+    }
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('DELETE FROM emails');
+    await client.query('DELETE FROM oauth_connections');
+    await client.query('DELETE FROM agent_runs');
+    await client.query('DELETE FROM ai_processing_consents');
+    const sessions = await client.query<{ exists: boolean }>(
+      "SELECT to_regclass('public.user_sessions') IS NOT NULL AS exists"
+    );
+    if (sessions.rows[0]?.exists) await client.query('DELETE FROM user_sessions');
+    await client.query('DELETE FROM audit_logs');
+    await client.query(
+      `INSERT INTO audit_logs (action,entity_type,details)
+       VALUES ('privacy.local_data_deleted','privacy',$1::jsonb)`,
+      [JSON.stringify({ googleTokenRevocationConfirmed: googleRevoked, localMailboxDataDeleted: true })]
+    );
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  await new Promise<void>((resolve) => req.session.destroy(() => resolve()));
+  res.clearCookie('nousduta.sid', { path: '/' });
+  res.json({
+    ok: true,
+    googleTokenRevocationConfirmed: googleRevoked,
+    message: 'NousDūta local mailbox data, OAuth credentials, drafts metadata, run history, consent records and sessions were deleted. Gmail messages and existing Gmail Drafts in Google were not modified.'
+  });
+});
