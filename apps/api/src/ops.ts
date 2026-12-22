@@ -10,6 +10,7 @@ export async function notifyOps(event: OpsEvent, details: Record<string, string 
     const response = await fetch(endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
+      redirect: 'error',
       body: JSON.stringify({
         application: 'NousDūta',
         event,
