@@ -76,7 +76,7 @@ jobs:
           const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
           await client.connect();
           const result = await client.query("SELECT name FROM schema_migrations ORDER BY name");
-          const expected = ['001_init.sql', '002_reliability_and_consent.sql', '003_operational_indexes.sql'];
+          const expected = ['001_init.sql', '002_reliability_and_consent.sql', '003_operational_indexes.sql', '004_analysis_retry_queue.sql'];
           const actual = result.rows.map((row) => row.name);
           for (const migration of expected) {
             if (!actual.includes(migration)) throw new Error('Missing migration: ' + migration);
