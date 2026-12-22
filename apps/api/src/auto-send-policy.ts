@@ -50,7 +50,7 @@ export function evaluateAutoSendPolicy(input: AutoSendPolicyInput): AutoSendDeci
       !input.allowedCategories.includes(input.category)) {
     return { eligible: false, reason: 'category_not_allowed' };
   }
-  if (!Number.isFinite(input.confidence) || input.confidence < AUTO_SEND_MIN_CONFIDENCE) {
+  if (!Number.isFinite(input.confidence) || input.confidence < AUTO_SEND_MIN_CONFIDENCE || input.confidence > 1) {
     return { eligible: false, reason: 'confidence_below_threshold' };
   }
   if (!input.requiresReply || !input.isInbound || !input.isLatestUnanswered) {
