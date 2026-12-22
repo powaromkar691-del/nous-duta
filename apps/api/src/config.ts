@@ -24,7 +24,9 @@ const schema = z.object({
   MAX_EMAILS_TO_SYNC: z.coerce.number().int().min(100).max(50000).default(5000),
   MAX_AI_EMAILS_PER_RUN: z.coerce.number().int().min(1).max(5000).default(250),
   AI_EMAIL_CONCURRENCY: z.coerce.number().int().min(1).max(5).default(2),
-  SENDING_POLICY: z.literal('review').default('review')
+  SENDING_POLICY: z.literal('review').default('review'),
+  SCHEDULED_JOB_ENABLED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
+  OPS_WEBHOOK_URL: z.string().url().optional()
 });
 
 const parsed = schema.safeParse(process.env);
