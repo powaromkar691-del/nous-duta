@@ -44,7 +44,9 @@ describe('Gmail content helpers', () => {
     expect(decoded).toContain('To: person@example.com');
     expect(decoded).toContain('Subject: =?UTF-8?B?');
     expect(decoded).toContain('In-Reply-To: <msg@example.com>');
-    const encodedBody = decoded.split('\r\n\r\n')[1].replace(/\r\n/g, '');
+    const bodyPart = decoded.split('\r\n\r\n')[1];
+    expect(bodyPart).toBeDefined();
+    const encodedBody = (bodyPart ?? '').replace(/\r\n/g, '');
     expect(Buffer.from(encodedBody, 'base64').toString('utf8')).toBe('Thanks. नमस्ते');
   });
 });
