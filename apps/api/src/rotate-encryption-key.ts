@@ -1,23 +1,24 @@
-import { randomBytes } from 'node:crypto';
 import { pool } from './db.js';
 import { decryptWithKey, encryptWithKey } from './crypto-envelope.js';
-import { env } from './config.js';
+import dotenv from 'dotenv';
+import { resolve } from 'node:path';
 
-function readNextKey(): Buffer {
-  const value = process.env.TOKEN_ENCRYPTION_KEY_NEXT;
-  if (!value) throw new Error('TOKEN_ENCRYPTION_KEY_NEXT is required for key rotation.');
+dotenv.config({ path: resolve(process.cwd(), '../../.env') });
+
+function readKey(variableName: string): Buffer {
+  const value = process.env[variableName];
+  if (!value) throw new Error(variableName + ' is required for key rotation.');
   const key = Buffer.from(value, 'base64');
   if (key.length !== 32 || key.toString('base64') !== value) {
-    throw new Error('TOKEN_ENCRYPTION_KEY_NEXT must be a canonical base64-encoded 32-byte key.');
-  }
-  if (key.equals(env.TOKEN_ENCRYPTION_KEY_BYTES)) {
-    throw new Error('The new encryption key must differ from the current key.');
+    throw new Error(variableName + ' must be a canonical base64-encoded 32-byte key.');
   }
   return key;
 }
 
 async function rotate() {
-  const nextKey = readNextKey();
+  const currentKey = readKey('TOKEN_ENCRYPTION_KEY');
+  const nextKey = readKey('TOKEN_ENCRYPTION_KEY_NEXT');
+  if (nextKey.equals(currentKey)) throw new Error('The new encryption key must differ from the current key.');
   const client = await pool.connect();
   let tokenCount = 0;
   let emailContentCount = 0;
@@ -31,7 +32,7 @@ async function rotate() {
       'SELECT id,encrypted_tokens FROM oauth_connections WHERE encrypted_tokens IS NOT NULL FOR UPDATE'
     );
     for (const row of tokens.rows) {
-      const plain = decryptWithKey(row.encrypted_tokens, env.TOKEN_ENCRYPTION_KEY_BYTES);
+      const plain = decryptWithKey(row.encrypted_tokens, currentKey);
       await client.query('UPDATE oauth_connections SET encrypted_tokens=$1,updated_at=NOW() WHERE id=$2', [
         encryptWithKey(plain, nextKey), row.id
       ]);
@@ -53,14 +54,14 @@ async function rotate() {
       if (!page.rows.length) break;
       for (const row of page.rows) {
         if (row.encrypted_content) {
-          const plain = decryptWithKey(row.encrypted_content, env.TOKEN_ENCRYPTION_KEY_BYTES);
+          const plain = decryptWithKey(row.encrypted_content, currentKey);
           await client.query('UPDATE emails SET encrypted_content=$1 WHERE gmail_message_id=$2', [
             encryptWithKey(plain, nextKey), row.gmail_message_id
           ]);
           emailContentCount += 1;
         }
         if (row.encrypted_analysis) {
-          const plain = decryptWithKey(row.encrypted_analysis, env.TOKEN_ENCRYPTION_KEY_BYTES);
+          const plain = decryptWithKey(row.encrypted_analysis, currentKey);
           await client.query('UPDATE emails SET encrypted_analysis=$1 WHERE gmail_message_id=$2', [
             encryptWithKey(plain, nextKey), row.gmail_message_id
           ]);
@@ -79,7 +80,7 @@ async function rotate() {
       );
       if (!page.rows.length) break;
       for (const row of page.rows) {
-        const plain = decryptWithKey(row.encrypted_body, env.TOKEN_ENCRYPTION_KEY_BYTES);
+        const plain = decryptWithKey(row.encrypted_body, currentKey);
         await client.query('UPDATE proposed_drafts SET encrypted_body=$1 WHERE id=$2', [
           encryptWithKey(plain, nextKey), row.id
         ]);
