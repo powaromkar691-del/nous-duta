@@ -43,6 +43,7 @@ The worker uses the Responses API with `store: false`. OpenAI states API data is
 ## Operational resilience
 
 - A PostgreSQL advisory lock serializes daily/manual worker execution, approved Gmail draft creation, and user-initiated account deletion.
+- External Render PostgreSQL connections validate TLS certificates. Production operations webhooks require HTTPS and reject redirects.
 - API requests are rate-limited globally; login, manual agent runs, and destructive deletion have tighter limits.
 - AES-256-GCM envelope handling has dedicated tamper/key-mismatch tests. `npm run db:rotate-key` re-encrypts stored OAuth tokens, email bodies/analyses, and proposed drafts in one transaction; stop all app processes and take a verified backup before use.
 - Message IDs are the email primary key; each source message can have at most one proposed reply.
