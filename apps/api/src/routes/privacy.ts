@@ -54,7 +54,7 @@ privacyRouter.get('/export', async (_req, res) => {
     // while mailbox activity continues during a large export.
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     transactionOpen = true;
-    const [connection, consent] = await Promise.all([
+    const [connection, consent, sendingAutomation] = await Promise.all([
       client.query("SELECT email,last_synced_at,initial_sync_complete,connected_at FROM oauth_connections WHERE id='primary'"),
       client.query("SELECT accepted_at,policy_version,updated_at FROM ai_processing_consents WHERE id='primary'"),
       client.query("SELECT enabled,allowed_recipients,allowed_categories,daily_limit,updated_at FROM sending_automation_settings WHERE id='primary'")
@@ -73,7 +73,7 @@ privacyRouter.get('/export', async (_req, res) => {
       note: 'OAuth access and refresh tokens, session cookies, and encryption keys are intentionally excluded.',
       connection: connection.rows[0] ?? null,
       aiProcessingConsent: consent.rows[0] ?? null,
-      sendingAutomation: (await client.query("SELECT enabled,allowed_recipients,allowed_categories,daily_limit,updated_at FROM sending_automation_settings WHERE id='primary'")).rows[0] ?? null
+      sendingAutomation: sendingAutomation.rows[0] ?? null
     }).slice(0, -1) + ',"emails":');
 
     await writeJsonArray(
