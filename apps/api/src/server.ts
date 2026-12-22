@@ -91,11 +91,13 @@ app.get('/health', (_req, res) => {
 app.get('/ready', async (_req, res) => {
   try {
     await pool.query('SELECT 1');
+    const requiredMigrations = ['001_init.sql', '002_reliability_and_consent.sql', '003_operational_indexes.sql', '004_analysis_retry_queue.sql', '005_optional_auto_send.sql'];
     const migrations = await pool.query<{ name: string }>(
       'SELECT name FROM schema_migrations WHERE name = ANY($1::text[])',
-      [['001_init.sql', '002_reliability_and_consent.sql', '003_operational_indexes.sql', '004_analysis_retry_queue.sql', '005_optional_auto_send.sql']]
+      [requiredMigrations]
     );
-    if (migrations.rowCount !== 5) {
+    const appliedMigrations = new Set(migrations.rows.map((row) => row.name));
+    if (requiredMigrations.some((name) => !appliedMigrations.has(name))) {
       res.status(503).json({ ok: false, database: 'connected', migrations: 'pending' });
       return;
     }
