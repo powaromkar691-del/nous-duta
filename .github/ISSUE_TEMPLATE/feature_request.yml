@@ -1,0 +1,52 @@
+name: Feature request
+description: Propose an improvement or new capability.
+title: "[Feature]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Substantial features should be discussed before implementation, especially if they change Gmail permissions, AI data flows, automated actions, or retention.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem to solve
+      description: What user or developer problem does this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the intended behaviour and expected user experience.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      validations:
+        required: false
+  - type: dropdown
+    id: impact
+    attributes:
+      label: Areas affected
+      multiple: true
+      options:
+        - Gmail API or OAuth
+        - AI analysis or prompts
+        - Privacy or security
+        - Database or migrations
+        - Dashboard or accessibility
+        - Scheduling or operations
+        - Documentation or developer experience
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety consideration
+      options:
+        - label: This proposal does not assume automatic email sending or unreviewed mailbox mutations.
+          required: true
