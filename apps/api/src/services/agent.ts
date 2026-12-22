@@ -5,6 +5,7 @@ import { env } from '../config.js';
 import { pool, query } from '../db.js';
 import { decrypt, encrypt } from '../security.js';
 import { syncMailbox } from './sync.js';
+import { notifyOps } from '../ops.js';
 
 interface PendingEmail {
   gmail_message_id: string;
@@ -175,17 +176,30 @@ export async function runAgent(triggerType: 'scheduled' | 'manual' = 'scheduled'
         })
       ]
     );
+    if (status === 'partial') {
+      await notifyOps('agent.run.partial', {
+        runId,
+        synced,
+        analyzed: analysis.analyzed,
+        errors: analysis.errors,
+        queued: analysis.queued
+      });
+    }
     return { status, synced, analyzed: analysis.analyzed, drafts: analysis.draftCount, errors: analysis.errors };
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Unknown agent error';
+    // Provider exceptions can contain message fragments or credential metadata.
+    // Persist a safe classification only; the worker log and alert must not include raw payloads.
+    const errorType = error instanceof Error ? error.name : 'UnknownError';
+    const message = `Agent run failed (${errorType}). Check restricted service logs for diagnostics.`;
     await query(
       "UPDATE agent_runs SET status='failed',completed_at=NOW(),error_message=$1 WHERE id=$2",
       [message.slice(0, 2000), runId]
     );
     await query(
       'INSERT INTO audit_logs (action,entity_type,entity_id,details) VALUES ($1,$2,$3,$4::jsonb)',
-      ['agent.run.failed', 'run', runId, JSON.stringify({ triggerType, error: message })]
+      ['agent.run.failed', 'run', runId, JSON.stringify({ triggerType, errorType })]
     );
+    await notifyOps('agent.run.failed', { runId, errorType, triggerType });
     throw error;
   } finally {
     try {
