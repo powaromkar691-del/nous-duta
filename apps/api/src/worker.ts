@@ -11,7 +11,7 @@ try {
     process.exitCode = 1;
   }
 } catch (error) {
-  console.error('Scheduled Gmail agent run failed:', error instanceof Error ? error.message : 'Unknown error');
+  console.error('Scheduled Gmail agent run failed:', error instanceof Error ? error.name : 'UnknownError');
   process.exitCode = 1;
 } finally {
   await closeDatabase();
