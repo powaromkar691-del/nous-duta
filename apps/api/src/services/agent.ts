@@ -60,7 +60,7 @@ async function analyzePendingEmails(runId: string) {
 
     const excluded = labels.some((label) => ['SPAM', 'TRASH', 'CATEGORY_PROMOTIONS', 'DRAFT'].includes(label));
     const latestInThread = await query<{ gmail_message_id: string; is_inbound: boolean }>(
-      'SELECT gmail_message_id,is_inbound FROM emails WHERE thread_id=$1 ORDER BY received_at DESC NULLS LAST LIMIT 1',
+      'SELECT gmail_message_id,is_inbound FROM emails WHERE thread_id=$1 ORDER BY received_at DESC NULLS LAST,gmail_message_id DESC LIMIT 1',
       [email.thread_id]
     );
     const isLatestUnansweredMessage =
