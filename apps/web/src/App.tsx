@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Activity, AlertTriangle, ArrowDownRight, ArrowUpRight, Bell, Check, CheckCircle2,
-  ChevronDown, CircleHelp, Clock3, Cloud, Command, FilePenLine, Inbox, LayoutDashboard,
+  ChevronDown, CircleHelp, Clock3, Cloud, Command, Download, FilePenLine, Inbox, LayoutDashboard,
   LoaderCircle, LogOut, Mail, Menu, RefreshCw, Search, Send, Settings2, ShieldCheck,
-  Sparkles, X, Zap
+  Sparkles, Trash2, X, Zap
 } from 'lucide-react';
 
 type View = 'overview' | 'emails' | 'drafts' | 'activity' | 'settings';
@@ -15,10 +15,10 @@ type Dashboard = {
   schedule: { time: string; timezone: string; cronUtc: string; enabled: boolean };
 };
 type Run = { id: string; status: string; trigger_type: string; started_at: string; completed_at: string | null; synced_count: number; analyzed_count: number; drafts_created: number; error_message?: string | null };
-type Email = { gmail_message_id: string; thread_id?: string; from_name: string | null; from_email: string | null; subject: string; received_at: string | null; category: string | null; priority: string | null; requires_reply: boolean; is_bounce: boolean; snippet?: string; body?: string; analysis?: { summary?: string; actionItems?: string[]; deadlines?: { item: string; date: string | null }[]; confidence?: number } | null };
+type Email = { gmail_message_id: string; thread_id?: string; from_name: string | null; from_email: string | null; subject: string; received_at: string | null; category: string | null; priority: string | null; requires_reply: boolean; is_bounce: boolean; analysis_state?: 'pending' | 'retrying' | 'completed' | 'failed'; analysis_attempts?: number; last_analysis_error?: string | null; snippet?: string; body?: string; analysis?: { summary?: string; actionItems?: string[]; deadlines?: { item: string; date: string | null }[]; confidence?: number } | null };
 type Draft = { id: string; to_email: string; subject: string; body: string; status: string; created_at: string; from_name: string | null; from_email: string | null; original_subject: string };
 type ActivityItem = { id: number; action: string; entity_type: string | null; entity_id: string | null; details: Record<string, unknown>; created_at: string };
-type Settings = { connection: Dashboard['connection']; timezone: string; scheduledTime: string; cronUtc: string; sendingPolicy: string; initialSyncDays: number; maxAiEmailsPerRun: number; aiProcessingConsent: boolean; aiProcessingConsentAt: string | null; capabilities: Record<string, boolean> };
+type Settings = { connection: Dashboard['connection']; timezone: string; scheduledTime: string; cronUtc: string; sendingPolicy: string; initialSyncDays: number; maxAiEmailsPerRun: number; aiProcessingConsent: boolean; aiProcessingConsentAt: string | null; scheduleConfigured: boolean; capabilities: Record<string, boolean> };
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
@@ -71,6 +71,9 @@ export default function App() {
   const [search, setSearch] = useState('');
   const [showConsent, setShowConsent] = useState(false);
   const [consentChecked, setConsentChecked] = useState(false);
+  const [showDeleteData, setShowDeleteData] = useState(false);
+  const [deleteConfirmation, setDeleteConfirmation] = useState('');
+  const [deletePassword, setDeletePassword] = useState('');
 
   const loadWorkspace = useCallback(async () => {
     const [summary, emailRows, draftRows, runRows, activityRows, settingsRow] = await Promise.all([
@@ -118,6 +121,68 @@ export default function App() {
     finally { setBusy(false); }
   }
 
+  async function exportPersonalData() {
+    setBusy(true); setError('');
+    try {
+      const response = await fetch('/api/privacy/export', { credentials: 'same-origin' });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        throw new Error(payload.error || `Export failed (${response.status}).`);
+      }
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = `nousduta-data-export-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(objectUrl);
+      notify('Your NousDūta data export has been downloaded.');
+    } catch (e) { reportError(e); }
+    finally { setBusy(false); }
+  }
+
+  function openDeleteData() {
+    setDeleteConfirmation('');
+    setDeletePassword('');
+    setError('');
+    setShowDeleteData(true);
+  }
+
+  function closeDeleteData() {
+    if (busy) return;
+    setShowDeleteData(false);
+    setDeleteConfirmation('');
+    setDeletePassword('');
+  }
+
+  async function confirmDeleteData() {
+    if (deleteConfirmation !== 'DELETE_MY_DATA' || !deletePassword) return;
+    setBusy(true); setError('');
+    try {
+      const result = await api<{ message: string; googleTokenRevocationConfirmed: boolean | null }>('/api/privacy/delete', {
+        method: 'POST',
+        body: JSON.stringify({ confirmation: deleteConfirmation, password: deletePassword })
+      });
+      setShowDeleteData(false);
+      setDeletePassword('');
+      setDeleteConfirmation('');
+      setAuthenticated(false);
+      setGmail(null);
+      setDashboard(null);
+      setEmails([]);
+      setDrafts([]);
+      setRuns([]);
+      setActivity([]);
+      setSettings(null);
+      window.alert(result.message + (result.googleTokenRevocationConfirmed === false
+        ? '\\n\\nGoogle token revocation could not be confirmed. Revoke NousDūta access from your Google Account security settings.'
+        : ''));
+    } catch (e) { reportError(e); }
+    finally { setBusy(false); }
+  }
+
   async function login(password: string) {
     setBusy(true); setError('');
     try { await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ password }) }); setAuthenticated(true); await loadWorkspace(); }
@@ -136,6 +201,16 @@ export default function App() {
     setBusy(true); setError('');
     try { const result = await api<{ message: string }>('/api/agent/run-now', { method: 'POST' }); notify(result.message); }
     catch (e) { reportError(e); }
+    finally { setBusy(false); }
+  }
+
+  async function retryEmailAnalysis(id: string) {
+    setBusy(true); setError('');
+    try {
+      const result = await api<{ message: string }>(`/api/emails/${encodeURIComponent(id)}/retry-analysis`, { method: 'POST' });
+      notify(result.message);
+      await loadWorkspace();
+    } catch (e) { reportError(e); }
     finally { setBusy(false); }
   }
   async function approveDraft(id: string) {
@@ -195,13 +270,23 @@ export default function App() {
       {!connected && view !== 'settings' && <div className="connect-banner"><div className="banner-icon"><Mail size={20} /></div><div><strong>Connect your Gmail account to activate NousDūta</strong><p>Read-only analysis plus Gmail draft creation after your approval. Nothing is sent automatically.</p></div><Button onClick={() => openGmailConsent()}>Connect Gmail <ArrowUpRight size={15} /></Button></div>}
 
       {view === 'overview' && <DashboardView dashboard={dashboard} onNavigate={setView} onRefresh={refresh} onRun={runNow} busy={busy} />}
-      {view === 'emails' && <EmailsView emails={filteredEmails} search={search} setSearch={setSearch} />}
+      {view === 'emails' && <EmailsView emails={filteredEmails} search={search} setSearch={setSearch} onRetryAnalysis={retryEmailAnalysis} busy={busy} />}
       {view === 'drafts' && <DraftsView drafts={drafts} onApprove={approveDraft} onReject={rejectDraft} onSave={saveDraft} busy={busy} />}
       {view === 'activity' && <ActivityView runs={runs} activity={activity} />}
-      {view === 'settings' && <SettingsView settings={settings} onConnect={openGmailConsent} onRevokeConsent={revokeAiConsent} onRun={runNow} onRefresh={refresh} busy={busy} />}
+      {view === 'settings' && <SettingsView settings={settings} onConnect={openGmailConsent} onRevokeConsent={revokeAiConsent} onExportData={exportPersonalData} onDeleteData={openDeleteData} onRun={runNow} onRefresh={refresh} busy={busy} />}
 
       <footer className="footer"><span>NousDūta · Private email intelligence</span><span><ShieldCheck size={13} /> Review-first mode is active</span></footer>
       {showConsent && <GmailConsentModal checked={consentChecked} busy={busy} onCheckedChange={setConsentChecked} onCancel={() => setShowConsent(false)} onConfirm={confirmGmailConsent} />}
+      {showDeleteData && <DeleteDataModal
+        confirmation={deleteConfirmation}
+        password={deletePassword}
+        busy={busy}
+        error={error}
+        onConfirmationChange={setDeleteConfirmation}
+        onPasswordChange={setDeletePassword}
+        onCancel={closeDeleteData}
+        onConfirm={confirmDeleteData}
+      />}
     </main>
   </div>;
 }
@@ -251,13 +336,13 @@ function StatCard({ label, value, note, icon: Icon, tone }: { label: string; val
 }
 function EmailRow({ email }: { email: Email }) {
   const tone = email.priority === 'urgent' ? 'red' : email.priority === 'high' ? 'orange' : 'neutral';
-  return <div className="email-row"><div className="avatar">{initials(email.from_name || email.from_email)}</div><div className="email-main"><div className="email-topline"><strong>{email.from_name || email.from_email || 'Unknown sender'}</strong><span>{formatDate(email.received_at)}</span></div><div className="email-subject">{email.subject}</div><div className="email-summary">{email.analysis?.summary || email.snippet || 'Awaiting analysis'}</div><div className="email-tags">{email.category && <Badge>{email.category}</Badge>}{email.priority && <Badge tone={tone}>{email.priority}</Badge>}{email.requires_reply && <Badge tone="blue">Reply needed</Badge>}{email.is_bounce && <Badge tone="red">Bounce</Badge>}</div></div></div>;
+  return <div className="email-row"><div className="avatar">{initials(email.from_name || email.from_email)}</div><div className="email-main"><div className="email-topline"><strong>{email.from_name || email.from_email || 'Unknown sender'}</strong><span>{formatDate(email.received_at)}</span></div><div className="email-subject">{email.subject}</div><div className="email-summary">{email.analysis?.summary || email.snippet || 'Awaiting analysis'}</div><div className="email-tags">{email.category && <Badge>{email.category}</Badge>}{email.priority && <Badge tone={tone}>{email.priority}</Badge>}{email.requires_reply && <Badge tone="blue">Reply needed</Badge>}{email.is_bounce && <Badge tone="red">Bounce</Badge>}{email.analysis_state === 'failed' && <Badge tone="red">Analysis failed</Badge>}{email.analysis_state === 'retrying' && <Badge tone="orange">Retry scheduled</Badge>}</div></div></div>;
 }
 function EmptyState({ icon: Icon, title, detail }: { icon: typeof Inbox; title: string; detail: string }) {
   return <div className="empty-state"><div><Icon size={23} /></div><strong>{title}</strong><p>{detail}</p></div>;
 }
 
-function EmailsView({ emails, search, setSearch }: { emails: Email[]; search: string; setSearch: (value: string) => void }) {
+function EmailsView({ emails, search, setSearch, onRetryAnalysis, busy }: { emails: Email[]; search: string; setSearch: (value: string) => void; onRetryAnalysis: (id: string) => Promise<void>; busy: boolean }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedDetail, setSelectedDetail] = useState<Email | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -273,11 +358,11 @@ function EmailsView({ emails, search, setSearch }: { emails: Email[]; search: st
     <div className="panel email-browser"><div className="list-header"><span>CONVERSATION</span><span>CLASSIFICATION</span><span>RECEIVED</span></div>
       {emails.length ? emails.map((email) => <button className={`browser-row ${selected === email.gmail_message_id ? 'selected' : ''}`} key={email.gmail_message_id} onClick={() => setSelected(selected === email.gmail_message_id ? null : email.gmail_message_id)}>
         <div className="browser-sender"><div className="avatar">{initials(email.from_name || email.from_email)}</div><div><strong>{email.from_name || email.from_email || 'Unknown sender'}</strong><span>{email.subject}</span><small>{email.analysis?.summary || email.snippet || 'Not analysed yet'}</small></div></div>
-        <div className="browser-class"><Badge>{email.category || 'pending'}</Badge><Badge tone={email.priority === 'urgent' ? 'red' : email.priority === 'high' ? 'orange' : 'neutral'}>{email.priority || 'unranked'}</Badge>{email.requires_reply && <Badge tone="blue">Reply needed</Badge>}</div>
+        <div className="browser-class"><Badge>{email.category || 'pending'}</Badge><Badge tone={email.priority === 'urgent' ? 'red' : email.priority === 'high' ? 'orange' : 'neutral'}>{email.priority || 'unranked'}</Badge>{email.requires_reply && <Badge tone="blue">Reply needed</Badge>}{email.analysis_state === 'failed' && <Badge tone="red">Analysis failed</Badge>}{email.analysis_state === 'retrying' && <Badge tone="orange">Retry scheduled</Badge>}</div>
         <div className="browser-date">{formatDate(email.received_at)}</div>
       </button>) : <EmptyState icon={Mail} title="No matching emails" detail="Try a different search or connect Gmail to synchronise your mailbox." />}
     </div>
-    {selectedEmail && <div className="panel email-detail"><div className="panel-heading"><div><div className="eyebrow">MESSAGE DETAIL</div><h3>{selectedEmail.subject}</h3><p>From {selectedEmail.from_email || 'unknown sender'} · {formatDate(selectedEmail.received_at)}</p></div><button className="btn-icon icon-button" onClick={() => setSelected(null)}><X size={17} /></button></div><div className="detail-summary"><strong>AI summary</strong><p>{selectedEmail.analysis?.summary || 'No summary available yet.'}</p></div><div className="detail-body">{detailLoading ? 'Loading message content…' : selectedEmail.body || selectedEmail.snippet || 'Message content unavailable.'}</div>{Boolean(selectedEmail.analysis?.actionItems?.length || selectedEmail.analysis?.deadlines?.length) && <div className="detail-actions">{Boolean(selectedEmail.analysis?.actionItems?.length) && <><strong>Action items</strong>{selectedEmail.analysis?.actionItems?.map((item, index) => <p key={`a-${index}`}><CheckCircle2 size={15} />{item}</p>)}</>}{Boolean(selectedEmail.analysis?.deadlines?.length) && <><strong className="deadline-heading">Explicit deadlines</strong>{selectedEmail.analysis?.deadlines?.map((item, index) => <p key={`d-${index}`}><Clock3 size={15} />{item.item} {item.date ? `— ${item.date}` : '— date not explicit'}</p>)}</>}</div>}</div>}
+    {selectedEmail && <div className="panel email-detail"><div className="panel-heading"><div><div className="eyebrow">MESSAGE DETAIL</div><h3>{selectedEmail.subject}</h3><p>From {selectedEmail.from_email || 'unknown sender'} · {formatDate(selectedEmail.received_at)}</p></div><button className="btn-icon icon-button" onClick={() => setSelected(null)}><X size={17} /></button></div><div className="detail-summary"><strong>AI summary</strong><p>{selectedEmail.analysis?.summary || 'No summary available yet.'}</p></div><div className="detail-body">{detailLoading ? 'Loading message content…' : selectedEmail.body || selectedEmail.snippet || 'Message content unavailable.'}</div>{selectedEmail.analysis_state === 'failed' && <div className="detail-actions"><strong>Analysis needs attention</strong><p>The message reached the retry limit after {selectedEmail.analysis_attempts ?? 0} attempts. You can put it back into the queue after checking the provider credentials or service limits.</p><Button variant="secondary" onClick={() => { void onRetryAnalysis(selectedEmail.gmail_message_id).then(() => setSelectedDetail((current) => current ? { ...current, analysis_state: 'pending', analysis_attempts: 0, last_analysis_error: null } : current)); }} disabled={busy}>Retry analysis <RefreshCw size={15} /></Button></div>}{Boolean(selectedEmail.analysis?.actionItems?.length || selectedEmail.analysis?.deadlines?.length) && <div className="detail-actions">{Boolean(selectedEmail.analysis?.actionItems?.length) && <><strong>Action items</strong>{selectedEmail.analysis?.actionItems?.map((item, index) => <p key={`a-${index}`}><CheckCircle2 size={15} />{item}</p>)}</>}{Boolean(selectedEmail.analysis?.deadlines?.length) && <><strong className="deadline-heading">Explicit deadlines</strong>{selectedEmail.analysis?.deadlines?.map((item, index) => <p key={`d-${index}`}><Clock3 size={15} />{item.item} {item.date ? `— ${item.date}` : '— date not explicit'}</p>)}</>}</div>}</div>}
   </section>;
 }
 
@@ -306,16 +391,25 @@ function ActivityView({ runs, activity }: { runs: Run[]; activity: ActivityItem[
   </section>;
 }
 
-function SettingsView({ settings, onConnect, onRevokeConsent, onRun, onRefresh, busy }: { settings: Settings | null; onConnect: () => void; onRevokeConsent: () => void; onRun: () => void; onRefresh: () => void; busy: boolean }) {
+function SettingsView({ settings, onConnect, onRevokeConsent, onExportData, onDeleteData, onRun, onRefresh, busy }: { settings: Settings | null; onConnect: () => void; onRevokeConsent: () => void; onExportData: () => void; onDeleteData: () => void; onRun: () => void; onRefresh: () => void; busy: boolean }) {
   const connected = Boolean(settings?.connection);
   return <section className="page-content"><div className="page-heading"><div><div className="eyebrow">CONFIGURATION</div><h1>Agent settings<span className="heading-period">.</span></h1><p>Mailbox connection, schedule and the guardrails that govern the agent.</p></div><Button variant="secondary" onClick={onRefresh} disabled={busy}><RefreshCw size={15} /> Refresh status</Button></div>
     <div className="settings-grid"><div className="panel setting-card"><div className="setting-icon"><Mail size={19} /></div><div className="setting-title"><h3>Gmail connection</h3><Badge tone={connected ? 'green' : 'orange'}>{connected ? 'Connected' : 'Not connected'}</Badge></div><p>{settings?.connection?.email || 'Connect a Google account to allow mailbox analysis and draft creation.'}</p><div className="setting-foot">{connected ? `Initial scan ${settings?.connection?.initial_sync_complete ? 'completed' : 'pending'} · Last sync ${formatDate(settings?.connection?.last_synced_at)}` : 'OAuth uses offline access so cloud runs can work while you are away.'}</div><Button variant="secondary" onClick={onConnect}>{connected ? 'Reconnect Gmail' : 'Connect Gmail'} <ArrowUpRight size={15} /></Button></div>
-      <div className="panel setting-card"><div className="setting-icon"><Clock3 size={19} /></div><div className="setting-title"><h3>Daily automation</h3><Badge tone="green">09:00 IST</Badge></div><p>Scheduled execution is handled by Render Cron, not by a timer running on your laptop.</p><div className="schedule-detail"><span>India time</span><b>{settings?.scheduledTime || '09:00'} · {settings?.timezone || 'Asia/Kolkata'}</b><span>UTC cron expression</span><b className="mono">{settings?.cronUtc || '30 3 * * *'}</b></div><Button variant="secondary" onClick={onRun} disabled={busy || !connected}>Run agent now <Zap size={15} /></Button></div>
+      <div className="panel setting-card"><div className="setting-icon"><Clock3 size={19} /></div><div className="setting-title"><h3>Daily automation</h3><Badge tone={settings?.scheduleConfigured ? 'green' : 'orange'}>{settings?.scheduleConfigured ? 'Enabled' : 'Not verified'}</Badge></div><p>Scheduled execution is handled by the cloud scheduler, not by a timer on your laptop. The dashboard shows enabled only after the deployment explicitly confirms the schedule.</p><div className="schedule-detail"><span>India time</span><b>{settings?.scheduledTime || '09:00'} · {settings?.timezone || 'Asia/Kolkata'}</b><span>UTC cron expression</span><b className="mono">{settings?.cronUtc || '30 3 * * *'}</b></div><Button variant="secondary" onClick={onRun} disabled={busy || !connected}>Run agent now <Zap size={15} /></Button></div>
       <div className="panel setting-card"><div className="setting-icon"><ShieldCheck size={19} /></div><div className="setting-title"><h3>Approval and safety</h3><Badge tone="blue">Review-only</Badge></div><p>The agent prepares suggested replies, but every Gmail action that changes the mailbox requires your approval.</p><div className="capability-list"><span><CheckCircle2 size={15} /> Read and classify email</span><span><CheckCircle2 size={15} /> Create a Gmail draft after approval</span><span><X size={15} /> Send email automatically</span><span><X size={15} /> Delete, archive or forward messages</span></div></div>
       <div className="panel setting-card"><div className="setting-icon"><Sparkles size={19} /></div><div className="setting-title"><h3>Intelligence settings</h3><Badge>OpenAI</Badge></div><p>AI analyses email content for priority, summaries, actions, bounce notifications and reply suggestions.</p><div className="schedule-detail"><span>Historical scan window</span><b>{settings?.initialSyncDays ?? 90} days</b><span>Maximum AI messages per run</span><b>{settings?.maxAiEmailsPerRun ?? 250}</b><span>Sending policy</span><b>Approval required</b></div></div>
     </div>
     <div className="panel setting-card consent-setting"><div className="setting-title"><h3>AI data processing consent</h3><Badge tone={settings?.aiProcessingConsent ? 'green' : 'orange'}>{settings?.aiProcessingConsent ? 'Active' : 'Not accepted'}</Badge></div><p>NousDūta sends message text and selected headers to OpenAI for classification, summarisation and reply suggestions. Revoking consent stops future AI processing, but does not erase content already stored in your database.</p><div className="setting-foot">{settings?.aiProcessingConsentAt ? `Accepted ${formatDate(settings.aiProcessingConsentAt)}` : 'Consent is required before Gmail can be connected.'}</div><div className="setting-actions">{!settings?.aiProcessingConsent ? <Button onClick={onConnect}>Review privacy notice</Button> : <Button variant="danger" onClick={onRevokeConsent} disabled={busy}>Revoke AI consent</Button>}</div></div>
-    <div className="privacy-callout"><ShieldCheck size={18} /><div><strong>Private data handling</strong><p>OAuth tokens and stored message bodies are encrypted by the application. OpenAI states API data is not used to train models by default; standard abuse-monitoring retention may still apply. Review provider data controls and Google OAuth restricted-scope requirements before connecting a personal mailbox.</p></div></div>
+    <div className="panel setting-card consent-setting">
+      <div className="setting-title"><h3>Your data</h3><Badge tone="blue">Account controls</Badge></div>
+      <p>Download a portable copy of the mailbox data stored by NousDūta, or permanently remove the application's local data and Google OAuth credentials. These controls do not change messages or drafts inside Gmail.</p>
+      <div className="setting-actions">
+        <Button variant="secondary" onClick={onExportData} disabled={busy}><Download size={15} /> Export my data</Button>
+        <Button variant="danger" onClick={onDeleteData} disabled={busy}><Trash2 size={15} /> Delete all NousDūta data</Button>
+      </div>
+      <div className="setting-foot">Deletion requires the exact confirmation phrase and your workspace password. Google access revocation is attempted as part of deletion.</div>
+    </div>
+    <div className="privacy-callout"><ShieldCheck size={18} /><div><strong>Private data handling</strong><p>OAuth tokens and stored message bodies are encrypted by the application. OpenAI API inputs are sent with storage disabled; provider abuse-monitoring retention may still apply. Review provider data controls and Google OAuth restricted-scope requirements before connecting a personal mailbox.</p></div></div>
   </section>;
 }
 
@@ -342,6 +436,52 @@ function GmailConsentModal({ checked, busy, onCheckedChange, onCancel, onConfirm
       <div className="consent-buttons">
         <Button variant="secondary" onClick={onCancel} disabled={busy}>Cancel</Button>
         <Button onClick={onConfirm} disabled={!checked || busy}>{busy ? <LoaderCircle size={15} className="spin" /> : 'Accept and continue'} <ArrowUpRight size={15} /></Button>
+      </div>
+    </section>
+  </div>;
+}
+
+
+function DeleteDataModal({ confirmation, password, busy, error, onConfirmationChange, onPasswordChange, onCancel, onConfirm }: {
+  confirmation: string;
+  password: string;
+  busy: boolean;
+  error: string;
+  onConfirmationChange: (value: string) => void;
+  onPasswordChange: (value: string) => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const canDelete = confirmation === 'DELETE_MY_DATA' && password.length > 0 && !busy;
+  return <div className="consent-backdrop" role="presentation">
+    <section className="consent-modal" role="dialog" aria-modal="true" aria-labelledby="delete-data-title">
+      <div className="consent-icon"><Trash2 size={23} /></div>
+      <div className="eyebrow">PERMANENT ACCOUNT DATA REMOVAL</div>
+      <h2 id="delete-data-title">Delete the data NousDūta stores.</h2>
+      <p>This removes locally stored mailbox content, AI analysis, suggested drafts, OAuth credentials, execution history, consent records and active sessions. NousDūta will attempt to revoke Google access.</p>
+      <p><strong>This does not delete messages or existing drafts inside Gmail.</strong> If Google cannot confirm token revocation, you will need to revoke access in your Google Account settings.</p>
+      <label htmlFor="delete-confirmation">Type <code>DELETE_MY_DATA</code> to confirm</label>
+      <input
+        id="delete-confirmation"
+        value={confirmation}
+        onChange={(event) => onConfirmationChange(event.target.value)}
+        autoComplete="off"
+        spellCheck={false}
+        placeholder="DELETE_MY_DATA"
+      />
+      <label htmlFor="delete-password">Workspace password</label>
+      <input
+        id="delete-password"
+        type="password"
+        value={password}
+        onChange={(event) => onPasswordChange(event.target.value)}
+        autoComplete="current-password"
+        placeholder="Re-enter your workspace password"
+      />
+      {error && <div className="login-error"><AlertTriangle size={15} />{error}</div>}
+      <div className="consent-buttons">
+        <Button variant="secondary" onClick={onCancel} disabled={busy}>Cancel</Button>
+        <Button variant="danger" onClick={onConfirm} disabled={!canDelete}>{busy ? <LoaderCircle size={15} className="spin" /> : 'Permanently delete data'} <Trash2 size={15} /></Button>
       </div>
     </section>
   </div>;

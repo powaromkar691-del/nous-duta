@@ -17,7 +17,8 @@
     "typecheck": "npm run typecheck -w @nousduta/api && npm run typecheck -w @nousduta/web",
     "test": "npm run test -w @nousduta/api",
     "db:migrate": "npm run db:migrate -w @nousduta/api",
-    "check": "npm run typecheck && npm run test && npm run build"
+    "check": "npm run typecheck && npm run test && npm run build",
+    "db:rotate-key": "npm run build -w @nousduta/api && npm run db:rotate-key -w @nousduta/api"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"

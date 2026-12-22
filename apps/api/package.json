@@ -10,7 +10,8 @@
     "start": "node dist/server.js",
     "worker": "node dist/worker.js",
     "db:migrate": "tsx src/migrate.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "db:rotate-key": "node dist/rotate-encryption-key.js"
   },
   "dependencies": {
     "connect-pg-simple": "^10.0.0",

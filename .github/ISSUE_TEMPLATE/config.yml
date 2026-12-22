@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability reporting
+    url: https://github.com/powaromkar691-del/nous-duta/security/advisories/new
+    about: Report security issues privately. Do not publish exploit details in an issue.
+  - name: Contribution guide
+    url: https://github.com/powaromkar691-del/nous-duta/blob/main/CONTRIBUTING.md
+    about: Read the development setup, testing expectations, and pull request process.

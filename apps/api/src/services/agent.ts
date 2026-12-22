@@ -5,6 +5,8 @@ import { env } from '../config.js';
 import { pool, query } from '../db.js';
 import { decrypt, encrypt } from '../security.js';
 import { syncMailbox } from './sync.js';
+import { notifyOps } from '../ops.js';
+import { getAnalysisRetryDelayMs, MAX_ANALYSIS_ATTEMPTS } from '../analysis-retry.js';
 
 interface PendingEmail {
   gmail_message_id: string;
@@ -26,8 +28,10 @@ async function analyzePendingEmails(runId: string) {
     `SELECT gmail_message_id,thread_id,from_name,from_email,reply_to_email,to_email,subject,received_at,label_ids,is_inbound,is_bounce,encrypted_content
      FROM emails
      WHERE analyzed_at IS NULL
+       AND analysis_state IN ('pending','retrying')
+       AND (next_analysis_at IS NULL OR next_analysis_at <= NOW())
        AND NOT (label_ids ?| ARRAY['SPAM','TRASH','DRAFT'])
-     ORDER BY received_at DESC NULLS LAST
+     ORDER BY received_at ASC NULLS LAST
      LIMIT $1`,
     [env.MAX_AI_EMAILS_PER_RUN]
   );
@@ -56,7 +60,7 @@ async function analyzePendingEmails(runId: string) {
 
     const excluded = labels.some((label) => ['SPAM', 'TRASH', 'CATEGORY_PROMOTIONS', 'DRAFT'].includes(label));
     const latestInThread = await query<{ gmail_message_id: string; is_inbound: boolean }>(
-      'SELECT gmail_message_id,is_inbound FROM emails WHERE thread_id=$1 ORDER BY received_at DESC NULLS LAST LIMIT 1',
+      'SELECT gmail_message_id,is_inbound FROM emails WHERE thread_id=$1 ORDER BY received_at DESC NULLS LAST,gmail_message_id DESC LIMIT 1',
       [email.thread_id]
     );
     const isLatestUnansweredMessage =
@@ -69,7 +73,8 @@ async function analyzePendingEmails(runId: string) {
     }
 
     await query(
-      `UPDATE emails SET category=$1,priority=$2,requires_reply=$3,encrypted_analysis=$4,analyzed_at=NOW(),updated_at=NOW()
+      `UPDATE emails SET category=$1,priority=$2,requires_reply=$3,encrypted_analysis=$4,analyzed_at=NOW(),
+         analysis_state='completed',next_analysis_at=NULL,last_analysis_error=NULL,updated_at=NOW()
        WHERE gmail_message_id=$5`,
       [analysis.category, analysis.priority, analysis.requiresReply, encrypt(JSON.stringify(analysis)), email.gmail_message_id]
     );
@@ -99,12 +104,41 @@ async function analyzePendingEmails(runId: string) {
     analyzed += 1;
   })));
 
+  let deadLettered = 0;
   const errors = results.filter((result) => result.status === 'rejected');
+  for (let index = 0; index < results.length; index += 1) {
+    const result = results[index];
+    if (result?.status !== 'rejected') continue;
+    const email = pending.rows[index];
+    if (!email) continue;
+
+    // Persist a bounded retry schedule per message. A permanently failing
+    // message is moved to a dead-letter state so it cannot starve the queue.
+    const attemptResult = await query<{ analysis_attempts: number }>(
+      'UPDATE emails SET analysis_attempts=analysis_attempts+1 WHERE gmail_message_id=$1 RETURNING analysis_attempts',
+      [email.gmail_message_id]
+    );
+    const attempt = Number(attemptResult.rows[0]?.analysis_attempts ?? MAX_ANALYSIS_ATTEMPTS);
+    const delayMs = getAnalysisRetryDelayMs(attempt);
+    const state = delayMs === null ? 'failed' : 'retrying';
+    const errorType = result.reason instanceof Error ? result.reason.name : 'UnknownError';
+    await query(
+      `UPDATE emails
+       SET analysis_state=$2,
+           next_analysis_at=$3,
+           last_analysis_error=$4,
+           updated_at=NOW()
+       WHERE gmail_message_id=$1`,
+      [email.gmail_message_id, state, delayMs === null ? null : new Date(Date.now() + delayMs), errorType]
+    );
+    if (state === 'failed') deadLettered += 1;
+  }
+
   if (errors.length) {
     // Do not log full rejection objects; provider errors can contain message metadata.
-    console.error(`${errors.length} email(s) could not be analysed in run ${runId}. They will remain queued for a later run.`);
+    console.error(`${errors.length} email(s) could not be analysed in run ${runId}; ${deadLettered} moved to the dead-letter queue.`);
   }
-  return { analyzed, draftCount, errors: errors.length, queued: pending.rows.length };
+  return { analyzed, draftCount, errors: errors.length, batchSize: pending.rows.length, deadLettered };
 }
 
 export async function runAgent(triggerType: 'scheduled' | 'manual' = 'scheduled') {
@@ -118,20 +152,37 @@ export async function runAgent(triggerType: 'scheduled' | 'manual' = 'scheduled'
 
   const runId = randomUUID();
   try {
-    await query(
-      "INSERT INTO agent_runs (id,trigger_type,status) VALUES ($1,$2,'running')",
-      [runId, triggerType]
+    // The global advisory lock proves no other run currently owns the agent.
+    // Recover rows left running after a container/process was terminated.
+    const recovered = await query(
+      `UPDATE agent_runs
+       SET status='failed',completed_at=COALESCE(completed_at,NOW()),
+           error_message=COALESCE(error_message,'Recovered after an interrupted worker process.')
+       WHERE status='running' AND started_at < NOW() - INTERVAL '2 hours'`
     );
+    if (recovered.rowCount) {
+      await notifyOps('agent.run.failed', {
+        recoveryCount: recovered.rowCount,
+        reason: 'stale_running_records_recovered'
+      });
+    }
 
     const [consent, connection] = await Promise.all([
       query("SELECT accepted_at FROM ai_processing_consents WHERE id='primary'"),
       query("SELECT 1 FROM oauth_connections WHERE id='primary'")
     ]);
+    // Do not create a run-history row when the account is disconnected or
+    // consent has been revoked. This also ensures a cron invocation after
+    // account deletion cannot recreate local records.
     if (!consent.rows[0]?.accepted_at || !connection.rowCount) {
-      const reason = !connection.rowCount ? 'Waiting for Gmail to be connected.' : 'Waiting for AI processing consent.';
-      await query("UPDATE agent_runs SET status='skipped',completed_at=NOW(),error_message=$1 WHERE id=$2", [reason, runId]);
+      console.log(!connection.rowCount ? 'Agent skipped: Gmail is not connected.' : 'Agent skipped: AI processing consent is not active.');
       return { status: 'skipped', synced: 0, analyzed: 0, drafts: 0, errors: 0 };
     }
+
+    await query(
+      "INSERT INTO agent_runs (id,trigger_type,status) VALUES ($1,$2,'running')",
+      [runId, triggerType]
+    );
 
     const synced = await syncMailbox();
     const analysis = await analyzePendingEmails(runId);
@@ -163,21 +214,36 @@ export async function runAgent(triggerType: 'scheduled' | 'manual' = 'scheduled'
           analyzed: analysis.analyzed,
           drafts: analysis.draftCount,
           errors: analysis.errors,
-          queued: analysis.queued
+          batchSize: analysis.batchSize,
+          deadLettered: analysis.deadLettered
         })
       ]
     );
+    if (status === 'partial') {
+      await notifyOps('agent.run.partial', {
+        runId,
+        synced,
+        analyzed: analysis.analyzed,
+        errors: analysis.errors,
+        batchSize: analysis.batchSize,
+        deadLettered: analysis.deadLettered
+      });
+    }
     return { status, synced, analyzed: analysis.analyzed, drafts: analysis.draftCount, errors: analysis.errors };
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Unknown agent error';
+    // Provider exceptions can contain message fragments or credential metadata.
+    // Persist a safe classification only; the worker log and alert must not include raw payloads.
+    const errorType = error instanceof Error ? error.name : 'UnknownError';
+    const message = `Agent run failed (${errorType}). Check restricted service logs for diagnostics.`;
     await query(
       "UPDATE agent_runs SET status='failed',completed_at=NOW(),error_message=$1 WHERE id=$2",
       [message.slice(0, 2000), runId]
     );
     await query(
       'INSERT INTO audit_logs (action,entity_type,entity_id,details) VALUES ($1,$2,$3,$4::jsonb)',
-      ['agent.run.failed', 'run', runId, JSON.stringify({ triggerType, error: message })]
+      ['agent.run.failed', 'run', runId, JSON.stringify({ triggerType, errorType })]
     );
+    await notifyOps('agent.run.failed', { runId, errorType, triggerType });
     throw error;
   } finally {
     try {

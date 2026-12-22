@@ -58,10 +58,48 @@ const loginLimiter = rateLimit({
 });
 app.use('/api/auth/login', loginLimiter);
 
-app.get('/health', async (_req, res) => {
+const apiLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 120,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false
+});
+const manualRunLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 2,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'Manual agent run limit reached. Use the scheduled run or try again later.' }
+});
+const deletionLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 3,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'Data deletion attempts are temporarily rate-limited.' }
+});
+app.use('/api', apiLimiter);
+app.use('/api/agent/run-now', manualRunLimiter);
+app.use('/api/privacy/delete', deletionLimiter);
+
+// Liveness: process is running; independent of downstream dependencies.
+app.get('/health', (_req, res) => {
+  res.status(200).json({ ok: true, service: 'nousduta', timestamp: new Date().toISOString() });
+});
+
+// Readiness: traffic is accepted only after PostgreSQL and required migrations are ready.
+app.get('/ready', async (_req, res) => {
   try {
     await pool.query('SELECT 1');
-    res.json({ ok: true, service: 'nousduta', timestamp: new Date().toISOString() });
+    const migrations = await pool.query<{ name: string }>(
+      'SELECT name FROM schema_migrations WHERE name = ANY($1::text[])',
+      [['001_init.sql', '002_reliability_and_consent.sql', '003_operational_indexes.sql', '004_analysis_retry_queue.sql']]
+    );
+    if (migrations.rowCount !== 2) {
+      res.status(503).json({ ok: false, database: 'connected', migrations: 'pending' });
+      return;
+    }
+    res.status(200).json({ ok: true, service: 'nousduta', database: 'ready', timestamp: new Date().toISOString() });
   } catch {
     res.status(503).json({ ok: false, database: 'unavailable' });
   }
@@ -80,7 +118,7 @@ app.use((req, res, next) => {
 });
 
 app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  console.error('Unhandled API error:', error instanceof Error ? error.message : 'Unknown error');
+  console.error('Unhandled API error:', error instanceof Error ? error.name : 'UnknownError');
   if (res.headersSent) return;
   res.status(500).json({ error: 'An internal error occurred. Check the service logs for details.' });
 });

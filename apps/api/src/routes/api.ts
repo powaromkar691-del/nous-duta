@@ -7,9 +7,11 @@ import { makeReplyRaw } from '../gmail-content.js';
 import { decrypt, encrypt } from '../security.js';
 import { requireAuth } from '../middleware/auth.js';
 import { runAgent } from '../services/agent.js';
+import { privacyRouter } from './privacy.js';
 
 export const apiRouter = Router();
 apiRouter.use(requireAuth);
+apiRouter.use('/privacy', privacyRouter);
 
 apiRouter.get('/dashboard', async (_req, res) => {
   const [counts, connection, runs, messages, drafts] = await Promise.all([
@@ -39,15 +41,15 @@ apiRouter.get('/dashboard', async (_req, res) => {
     connection,
     runs: runs.rows,
     recentEmails,
-    schedule: { time: '09:00', timezone: env.TIMEZONE, cronUtc: '30 3 * * *', enabled: env.NODE_ENV === 'production' }
+    schedule: { time: '09:00', timezone: env.TIMEZONE, cronUtc: '30 3 * * *', enabled: env.SCHEDULED_JOB_ENABLED }
   });
 });
 
 apiRouter.get('/emails', async (req, res) => {
   const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
   const result = await query(
-    `SELECT gmail_message_id,thread_id,from_name,from_email,to_email,subject,received_at,label_ids,category,priority,requires_reply,is_bounce,
-       encrypted_content,encrypted_analysis FROM emails ORDER BY received_at DESC NULLS LAST LIMIT $1`, [limit]
+    `SELECT gmail_message_id,thread_id,from_name,from_email,to_email,subject,received_at,label_ids,category,priority,requires_reply,is_bounce,analysis_state,analysis_attempts,last_analysis_error,
+       encrypted_content,encrypted_analysis FROM emails ORDER BY received_at DESC NULLS LAST,gmail_message_id DESC LIMIT $1`, [limit]
   );
   res.json(result.rows.map((row) => {
     const content = row.encrypted_content ? JSON.parse(decrypt(row.encrypted_content)) : { body: '', snippet: '' };
@@ -58,7 +60,7 @@ apiRouter.get('/emails', async (req, res) => {
 
 apiRouter.get('/emails/:id', async (req, res) => {
   const result = await query(
-    `SELECT gmail_message_id,thread_id,from_name,from_email,to_email,subject,received_at,label_ids,category,priority,requires_reply,is_bounce,
+    `SELECT gmail_message_id,thread_id,from_name,from_email,to_email,subject,received_at,label_ids,category,priority,requires_reply,is_bounce,analysis_state,analysis_attempts,last_analysis_error,
        encrypted_content,encrypted_analysis FROM emails WHERE gmail_message_id=$1`, [req.params.id]
   );
   const row = result.rows[0];
@@ -66,6 +68,41 @@ apiRouter.get('/emails/:id', async (req, res) => {
   const content = row.encrypted_content ? JSON.parse(decrypt(row.encrypted_content)) : { body: '', snippet: '' };
   const analysis = row.encrypted_analysis ? JSON.parse(decrypt(row.encrypted_analysis)) : null;
   res.json({ ...row, encrypted_content: undefined, encrypted_analysis: undefined, snippet: content.snippet, body: content.body, analysis });
+});
+
+apiRouter.post('/emails/:id/retry-analysis', async (req, res) => {
+  const [consent, connection] = await Promise.all([
+    query("SELECT accepted_at FROM ai_processing_consents WHERE id='primary'"),
+    query("SELECT 1 FROM oauth_connections WHERE id='primary'")
+  ]);
+  if (!consent.rows[0]?.accepted_at) {
+    res.status(403).json({ error: 'AI processing consent is not active.' });
+    return;
+  }
+  if (!connection.rowCount) {
+    res.status(409).json({ error: 'Connect Gmail before retrying email analysis.' });
+    return;
+  }
+  const updated = await query(
+    `UPDATE emails
+     SET analyzed_at=NULL,analysis_attempts=0,analysis_state='pending',
+         next_analysis_at=NULL,last_analysis_error=NULL,updated_at=NOW()
+     WHERE gmail_message_id=$1 AND analysis_state='failed'
+     RETURNING gmail_message_id`,
+    [req.params.id]
+  );
+  if (!updated.rowCount) {
+    res.status(404).json({ error: 'No failed analysis was found for this message.' });
+    return;
+  }
+  await query(
+    'INSERT INTO audit_logs (action,entity_type,entity_id,details) VALUES ($1,$2,$3,$4::jsonb)',
+    ['email.analysis.retry_requested', 'email', req.params.id, JSON.stringify({ resetAttempts: true })]
+  );
+  res.status(202).json({ accepted: true, message: 'The message has been returned to the analysis queue.' });
+  void runAgent('manual').catch((error) =>
+    console.error('Manual retry run failed:', error instanceof Error ? error.name : 'UnknownError')
+  );
 });
 
 apiRouter.get('/drafts', async (_req, res) => {
@@ -91,78 +128,121 @@ apiRouter.put('/drafts/:id', async (req, res) => {
 });
 
 apiRouter.post('/drafts/:id/approve', async (req, res) => {
-  // Claim the suggestion in PostgreSQL before calling Gmail. This prevents a double-click
-  // or two browser sessions from creating duplicate Gmail drafts.
   const client = await pool.connect();
+  let lockAcquired = false;
+  let transactionOpen = false;
   let draft: {
-    id: string; original_message_id: string; thread_id: string; to_email: string; subject: string; encrypted_body: string;
-    message_id_header: string | null; references_header: string | null; status: string;
+    id: string;
+    original_message_id: string;
+    thread_id: string;
+    to_email: string;
+    subject: string;
+    encrypted_body: string;
+    message_id_header: string | null;
+    references_header: string | null;
   } | undefined;
+
   try {
+    // Serialize mailbox-changing draft creation with agent runs and account deletion.
+    const lock = await client.query<{ locked: boolean }>('SELECT pg_try_advisory_lock(97203421) AS locked');
+    lockAcquired = Boolean(lock.rows[0]?.locked);
+    if (!lockAcquired) {
+      res.status(409).json({ error: 'The agent or an account operation is currently running. Retry after it finishes.' });
+      return;
+    }
+
     await client.query('BEGIN');
+    transactionOpen = true;
     const consent = await client.query(
       "SELECT accepted_at FROM ai_processing_consents WHERE id='primary' FOR SHARE"
     );
     if (!consent.rows[0]?.accepted_at) {
       await client.query('ROLLBACK');
+      transactionOpen = false;
       res.status(403).json({ error: 'AI processing consent is not active. Review the privacy notice in Settings before approving a draft.' });
       return;
     }
+
     const found = await client.query(
-      `SELECT d.id,d.original_message_id,d.thread_id,d.to_email,d.subject,d.encrypted_body,d.status,e.message_id_header,e.references_header
-       FROM proposed_drafts d JOIN emails e ON e.gmail_message_id=d.original_message_id WHERE d.id=$1 FOR UPDATE OF d`, [req.params.id]
+      `SELECT d.id,d.original_message_id,d.thread_id,d.to_email,d.subject,d.encrypted_body,d.status,
+              e.message_id_header,e.references_header
+       FROM proposed_drafts d JOIN emails e ON e.gmail_message_id=d.original_message_id
+       WHERE d.id=$1 FOR UPDATE OF d`,
+      [req.params.id]
     );
     draft = found.rows[0];
-    if (!draft || draft.status !== 'pending') {
+    if (!draft || found.rows[0].status !== 'pending') {
       await client.query('ROLLBACK');
+      transactionOpen = false;
       res.status(409).json({ error: 'This draft is no longer awaiting approval.' });
       return;
     }
+
     if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(draft.to_email)) {
       await client.query('ROLLBACK');
+      transactionOpen = false;
       res.status(400).json({ error: 'Recipient address is invalid.' });
       return;
     }
+
     const latest = await client.query(
-      'SELECT gmail_message_id,is_inbound FROM emails WHERE thread_id=$1 ORDER BY received_at DESC NULLS LAST LIMIT 1',
+      'SELECT gmail_message_id,is_inbound FROM emails WHERE thread_id=$1 ORDER BY received_at DESC NULLS LAST,gmail_message_id DESC LIMIT 1',
       [draft.thread_id]
     );
     if (latest.rows[0]?.gmail_message_id !== draft.original_message_id || !latest.rows[0]?.is_inbound) {
       await client.query("UPDATE proposed_drafts SET status='superseded',updated_at=NOW() WHERE id=$1", [draft.id]);
       await client.query('COMMIT');
+      transactionOpen = false;
       res.status(409).json({ error: 'A newer message exists in this conversation. This suggestion was marked as superseded.' });
       return;
     }
+
     await client.query("UPDATE proposed_drafts SET status='creating',updated_at=NOW() WHERE id=$1", [draft.id]);
     await client.query('COMMIT');
-  } catch (error) {
-    await client.query('ROLLBACK').catch(() => undefined);
-    throw error;
-  } finally {
-    client.release();
-  }
+    transactionOpen = false;
 
-  if (!draft) {
-    res.status(409).json({ error: 'This draft could not be claimed for approval.' });
-    return;
-  }
-
-  try {
-    // Consent may have been revoked after the approval claim transaction committed.
-    // Re-check immediately before contacting Gmail to avoid creating a draft after revocation.
-    const currentConsent = await query(
-      "SELECT accepted_at FROM ai_processing_consents WHERE id='primary'"
+    // Hold a shared consent-row lock while creating the external Gmail Draft.
+    // Consent revocation must wait until this in-flight user-approved operation ends.
+    await client.query('BEGIN');
+    transactionOpen = true;
+    const activeConsent = await client.query(
+      "SELECT accepted_at FROM ai_processing_consents WHERE id='primary' FOR SHARE"
     );
-    if (!currentConsent.rows[0]?.accepted_at) {
-      await query(
-        "UPDATE proposed_drafts SET status='pending',updated_at=NOW() WHERE id=$1 AND status='creating'",
-        [draft.id]
-      );
+    if (!activeConsent.rows[0]?.accepted_at) {
+      await client.query("UPDATE proposed_drafts SET status='pending',updated_at=NOW() WHERE id=$1 AND status='creating'", [draft.id]);
+      await client.query('COMMIT');
+      transactionOpen = false;
       res.status(403).json({ error: 'AI processing consent was revoked. No Gmail draft was created.' });
       return;
     }
 
     const gmail = await getGmailClient();
+    const liveThread = await gmail.users.threads.get({
+      userId: 'me',
+      id: draft.thread_id,
+      format: 'metadata',
+      metadataHeaders: ['From', 'Date', 'Subject']
+    });
+    const liveMessages = liveThread.data.messages ?? [];
+    const latestLiveMessage = [...liveMessages].sort(
+      (a, b) => Number(b.internalDate ?? 0) - Number(a.internalDate ?? 0)
+    )[0];
+
+    if (
+      !latestLiveMessage ||
+      latestLiveMessage.id !== draft.original_message_id ||
+      latestLiveMessage.labelIds?.includes('SENT') ||
+      latestLiveMessage.labelIds?.includes('DRAFT')
+    ) {
+      await client.query("UPDATE proposed_drafts SET status='superseded',updated_at=NOW() WHERE id=$1 AND status='creating'", [draft.id]);
+      await client.query('COMMIT');
+      transactionOpen = false;
+      res.status(409).json({
+        error: 'The Gmail conversation has changed since this suggestion was prepared. The suggestion was marked as superseded.'
+      });
+      return;
+    }
+
     const raw = makeReplyRaw({
       to: draft.to_email,
       subject: draft.subject,
@@ -175,24 +255,36 @@ apiRouter.post('/drafts/:id/approve', async (req, res) => {
       requestBody: { message: { threadId: draft.thread_id, raw } }
     });
     await flushOAuthTokenWrites();
-    await query(
+    await client.query(
       "UPDATE proposed_drafts SET status='created_in_gmail',gmail_draft_id=$1,updated_at=NOW() WHERE id=$2 AND status='creating'",
       [created.data.id ?? null, draft.id]
     );
-    await query(
+    await client.query(
       'INSERT INTO audit_logs (action,entity_type,entity_id,details) VALUES ($1,$2,$3,$4::jsonb)',
       ['draft.approved_to_gmail', 'draft', draft.id, JSON.stringify({ gmailDraftId: created.data.id })]
     );
+    await client.query('COMMIT');
+    transactionOpen = false;
     res.json({ ok: true, message: 'Saved to Gmail Drafts. Nothing was sent.' });
   } catch (error) {
-    // A network timeout can happen after Gmail creates the draft. Never silently
-    // return this suggestion to pending; a human should reconcile Gmail Drafts first.
-    await query("UPDATE proposed_drafts SET status='failed',updated_at=NOW() WHERE id=$1 AND status='creating'", [draft.id]);
-    await query(
-      'INSERT INTO audit_logs (action,entity_type,entity_id,details) VALUES ($1,$2,$3,$4::jsonb)',
-      ['draft.approval_requires_reconciliation', 'draft', draft.id, JSON.stringify({ message: error instanceof Error ? error.message : 'Unknown error' })]
-    );
+    if (transactionOpen) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      transactionOpen = false;
+    }
+    if (draft?.id) {
+      // A network timeout can occur after Gmail accepted the Draft. Do not retry
+      // automatically; mark it for human reconciliation to avoid duplicates.
+      await query("UPDATE proposed_drafts SET status='failed',updated_at=NOW() WHERE id=$1 AND status='creating'", [draft.id]);
+      await query(
+        'INSERT INTO audit_logs (action,entity_type,entity_id,details) VALUES ($1,$2,$3,$4::jsonb)',
+        ['draft.approval_requires_reconciliation', 'draft', draft.id, JSON.stringify({ errorType: error instanceof Error ? error.name : 'UnknownError' })]
+      );
+    }
     throw error;
+  } finally {
+    if (transactionOpen) await client.query('ROLLBACK').catch(() => undefined);
+    if (lockAcquired) await client.query('SELECT pg_advisory_unlock(97203421)').catch(() => undefined);
+    client.release();
   }
 });
 
@@ -225,18 +317,19 @@ apiRouter.get('/settings', async (_req, res) => {
     timezone: env.TIMEZONE,
     scheduledTime: '09:00',
     cronUtc: '30 3 * * *',
+    scheduleConfigured: env.SCHEDULED_JOB_ENABLED,
     sendingPolicy: env.SENDING_POLICY,
     initialSyncDays: env.INITIAL_SYNC_DAYS,
     maxAiEmailsPerRun: env.MAX_AI_EMAILS_PER_RUN,
     aiProcessingConsent: Boolean(consent.rows[0]?.accepted_at),
     aiProcessingConsentAt: consent.rows[0]?.accepted_at ?? null,
-    capabilities: { read: true, classify: true, createGmailDraftOnApproval: true, automaticSend: false, delete: false }
+    capabilities: { read: true, classify: true, createGmailDraftOnApproval: true, automaticSend: false, mailboxMutation: false, dataExport: true, localDataDeletion: true }
   });
 });
 
 apiRouter.post('/agent/run-now', async (_req, res) => {
   res.status(202).json({ accepted: true, message: 'A manual agent run has started on the application service.' });
-  void runAgent('manual').catch((error) => console.error('Manual agent run failed:', error));
+  void runAgent('manual').catch((error) => console.error('Manual agent run failed:', error instanceof Error ? error.name : 'UnknownError'));
 });
 
 apiRouter.get('/activity', async (_req, res) => {
@@ -247,6 +340,26 @@ apiRouter.get('/activity', async (_req, res) => {
 });
 
 apiRouter.get('/health-detail', async (_req, res) => {
-  const connection = await getConnectionSummary();
-  res.json({ ok: true, gmailConnected: Boolean(connection), database: 'connected', sendingPolicy: 'review-only' });
+  const [connection, latestRun, queue, failedAnalysis, pendingDrafts] = await Promise.all([
+    getConnectionSummary(),
+    query('SELECT id,status,started_at,completed_at,error_message FROM agent_runs ORDER BY started_at DESC LIMIT 1'),
+    query<{ count: string }>(`SELECT COUNT(*) AS count FROM emails WHERE analyzed_at IS NULL AND analysis_state IN ('pending','retrying') AND (next_analysis_at IS NULL OR next_analysis_at <= NOW())`),
+    query<{ count: string }>("SELECT COUNT(*) AS count FROM emails WHERE analysis_state='failed'"),
+    query<{ count: string }>("SELECT COUNT(*) AS count FROM proposed_drafts WHERE status='pending'")
+  ]);
+  res.json({
+    ok: true,
+    database: 'connected',
+    gmailConnected: Boolean(connection),
+    initialSyncComplete: Boolean(connection?.initial_sync_complete),
+    lastSyncAt: connection?.last_synced_at ?? null,
+    latestRun: latestRun.rows[0] ?? null,
+    queuedForAnalysis: Number(queue.rows[0]?.count ?? 0),
+    failedAnalysis: Number(failedAnalysis.rows[0]?.count ?? 0),
+    pendingDrafts: Number(pendingDrafts.rows[0]?.count ?? 0),
+    scheduleEnabled: env.SCHEDULED_JOB_ENABLED,
+    scheduledTime: '09:00',
+    timezone: env.TIMEZONE,
+    sendingPolicy: 'review-only'
+  });
 });

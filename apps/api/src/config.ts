@@ -24,7 +24,9 @@ const schema = z.object({
   MAX_EMAILS_TO_SYNC: z.coerce.number().int().min(100).max(50000).default(5000),
   MAX_AI_EMAILS_PER_RUN: z.coerce.number().int().min(1).max(5000).default(250),
   AI_EMAIL_CONCURRENCY: z.coerce.number().int().min(1).max(5).default(2),
-  SENDING_POLICY: z.literal('review').default('review')
+  SENDING_POLICY: z.literal('review').default('review'),
+  SCHEDULED_JOB_ENABLED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
+  OPS_WEBHOOK_URL: z.preprocess((value) => value === '' ? undefined : value, z.string().url().optional())
 });
 
 const parsed = schema.safeParse(process.env);
@@ -34,7 +36,7 @@ if (!parsed.success) {
 }
 
 const encryptionKey = Buffer.from(parsed.data.TOKEN_ENCRYPTION_KEY, 'base64');
-if (encryptionKey.length !== 32) {
+if (encryptionKey.length !== 32 || encryptionKey.toString('base64') !== parsed.data.TOKEN_ENCRYPTION_KEY) {
   throw new Error('TOKEN_ENCRYPTION_KEY must be a base64-encoded 32-byte key.');
 }
 
@@ -44,6 +46,12 @@ if (parsed.data.NODE_ENV === 'production' && parsed.data.SERVICE_ROLE === 'web' 
 }
 if (parsed.data.NODE_ENV === 'production' && parsed.data.SERVICE_ROLE === 'web' && parsed.data.GOOGLE_REDIRECT_URI.startsWith('http://')) {
   throw new Error('GOOGLE_REDIRECT_URI must use HTTPS in production.');
+}
+if (parsed.data.NODE_ENV === 'production' && parsed.data.OPS_WEBHOOK_URL) {
+  const webhookUrl = new URL(parsed.data.OPS_WEBHOOK_URL);
+  if (webhookUrl.protocol !== 'https:' || webhookUrl.username || webhookUrl.password) {
+    throw new Error('OPS_WEBHOOK_URL must be an HTTPS URL without embedded credentials in production.');
+  }
 }
 
 export const env = {
