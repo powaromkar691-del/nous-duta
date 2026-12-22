@@ -9,7 +9,7 @@ This record deliberately separates source-code controls from live-service eviden
 - [x] API and frontend TypeScript checks, unit tests, and production builds.
 - [x] PostgreSQL migration integration test against a disposable PostgreSQL service.
 - [x] CodeQL static analysis and Dependabot update workflows.
-- [x] Separate liveness (`/health`) and readiness (`/ready`) endpoints; readiness checks all three migrations.
+- [x] Separate liveness (`/health`) and readiness (`/ready`) endpoints; readiness checks all four migrations.
 - [x] PostgreSQL operational indexes for pending analysis, Gmail labels, runs, drafts, and audit history.
 - [x] Per-message exponential AI retry schedule, five-attempt dead-letter isolation, and explicit user-triggered retry.
 - [x] PostgreSQL integration migration coverage includes analysis retry/dead-letter fields.
