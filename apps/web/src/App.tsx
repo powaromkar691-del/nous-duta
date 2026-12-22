@@ -3,7 +3,7 @@ import {
   Activity, AlertTriangle, ArrowDownRight, ArrowUpRight, Bell, Check, CheckCircle2,
   ChevronDown, CircleHelp, Clock3, Cloud, Command, Download, FilePenLine, Inbox, LayoutDashboard,
   LoaderCircle, LogOut, Mail, Menu, RefreshCw, Search, Send, Settings2, ShieldCheck,
-  Sparkles, X, Zap
+  Sparkles, Trash2, X, Zap
 } from 'lucide-react';
 
 type View = 'overview' | 'emails' | 'drafts' | 'activity' | 'settings';
