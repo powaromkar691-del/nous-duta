@@ -95,13 +95,14 @@ The first run performs a bounded historical sync. Later runs use Gmail's history
 |---|---|---|
 | Runtime | Node.js 24.24.0 LTS | Active LTS release; explicitly supported by the OpenAI Node SDK and pinned in `.nvmrc` and `.node-version` |
 | Language | TypeScript | Shared types and explicit API/domain contracts |
-| API | Express 5 | Small, familiar HTTP surface for a single-user application |
+| API | Express 5.1 | Small, familiar HTTP surface for a single-user application |
+| Tests | Vitest 5.1.2 | Supported test runner with current security fixes |
 | Frontend | React 19.3.1 + Vite 8.4.4 | Fast dashboard development; same-origin production serving |
 | Styling | Tailwind CSS 4.3.5 | Utility-first styling with a small build pipeline |
 | UI system | Skeleton React 5.0.7 + Lucide | Design tokens, reusable primitives and consistent iconography |
 | UI references | 21st.dev | Source-level React component inspiration; not a runtime dependency |
 | Mail | Gmail API + Google OAuth 2.0 | Official mailbox API and delegated user access |
-| AI | OpenAI Responses API + Structured Outputs | Zod-validated output with `store: false` in the request |
+| AI | OpenAI SDK 7.80.0 + Responses API + Structured Outputs | Zod-validated output with `store: false` in the request |
 | Data | PostgreSQL + SQL migrations | Durable mail index, OAuth connection, approvals, sessions and audit trail |
 | Deployment | Render Web Service + Cron + PostgreSQL | A dashboard and independent scheduled worker in one blueprint |
 
@@ -142,7 +143,7 @@ nous-duta/
 ### Requirements
 
 - Node.js 24.24.0 LTS (the repository pins this version; Node.js 22.12+ or 24.x is accepted by the package engine range).
-- npm (ships with Node.js).
+- npm 11.21.3 (ships with the pinned Node.js 24.24.0 runtime).
 - PostgreSQL 15 or newer.
 - A Google Cloud project with the Gmail API enabled.
 - An OpenAI API key. ChatGPT subscriptions and API billing are separate.
@@ -152,8 +153,8 @@ nous-duta/
 ```bash
 git clone https://github.com/powaromkar691-del/nous-duta.git
 cd nous-duta
-npm install --include=dev
-cp .env.example .env
+npm ci
+Copy-Item .env.example .env
 ```
 
 On Windows PowerShell, use `Copy-Item .env.example .env` instead of `cp` if preferred.
@@ -254,11 +255,11 @@ Security notes and data-flow details are documented in [`docs/SECURITY.md`](docs
 
 ## Quality checks
 
-GitHub Actions runs TypeScript checks, the test suite and production builds on pushes and pull requests to `main`. The workflow also exports the generated npm lockfile as a short-lived artifact while the lockfile is being introduced. Run the same checks locally with `npm run check`.
+GitHub Actions runs TypeScript checks, the test suite, dependency audit and production builds on pushes and pull requests to `main`. The workflow applies compatible npm security fixes and keeps the lockfile committed. The latest audit reported **zero known vulnerabilities**. Run the same checks locally with `npm run check`.
 
 ## Current status and known limits
 
-This repository is an early single-user implementation scaffold. It contains the application source, schema, tests, documentation and Render blueprint, but a successful end-to-end production deployment has not yet been verified. Validate the build, Google OAuth flow, database migrations, mailbox sync and AI calls in your own environment before using it as a daily service.
+The repository's TypeScript checks, unit tests, dependency audit and production build pass in GitHub Actions. A live end-to-end production deployment is not yet verified: Google OAuth, PostgreSQL migrations against the Render database, real mailbox synchronization, OpenAI calls and the scheduled Render execution still need environment-backed validation.
 
 Current limits:
 
@@ -269,6 +270,7 @@ Current limits:
 - Replies are suggestions. No message is automatically sent.
 - A model response is a suggestion, not a source of truth; review dates, recipients and commitments before approving drafts.
 - Backups, restore drills, data export and deletion workflows should be completed before storing important mailbox history long-term.
+- The automated test suite currently covers message parsing and RFC 822 draft construction; it does not yet include mocked OAuth, database integration or browser end-to-end tests.
 
 ## Design references
 

@@ -31,9 +31,13 @@ All notable project changes are recorded here.
 - Added CI for TypeScript checks, tests and production builds.
 - Pinned Node 24.24.0 LTS to match the current OpenAI Node SDK runtime support.
 - Updated the frontend to React 19.3, Vite 8, the matching React plugin 6, Tailwind 4.3 and Skeleton React 5.
+- Upgraded the test runner from vulnerable Vitest 3 to Vitest 5.1.2.
+- Generated and committed the npm lockfile; Render and CI now use `npm ci` for repeatable installs.
+- Applied compatible transitive dependency security updates; the December 22, 2026 npm audit reported zero known vulnerabilities.
 - Separated database configuration from Gmail/OpenAI application configuration so migrations need only a database URL.
 
 ### Verification status
 - The source has been reviewed and changes have been pushed.
-- A successful end-to-end install/build, live Gmail OAuth flow, OpenAI request and Render deployment are still required before calling the service production-verified.
+- GitHub Actions now passes dependency installation, npm audit, TypeScript checks, unit tests and production build.
+- Live Gmail OAuth, OpenAI calls and Render database/cron deployment still require environment-backed validation before calling the service production-verified.
 - GitHub Actions CI is configured to run on pushes, pull requests and manual dispatch. The connector-created push did not yet return an associated Actions run.

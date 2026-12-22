@@ -4,7 +4,7 @@ services:
     runtime: node
     plan: 0.5c-512mb
     region: singapore
-    buildCommand: npm install --include=dev && npm run build
+    buildCommand: npm ci --include=dev
     preDeployCommand: npm run db:migrate -w @nousduta/api
     startCommand: npm run start -w @nousduta/api
     healthCheckPath: /health
@@ -56,7 +56,7 @@ services:
     plan: 0.5c-512mb
     region: singapore
     schedule: "30 3 * * *"
-    buildCommand: npm install --include=dev && npm run build
+    buildCommand: npm ci --include=dev
     startCommand: npm run worker -w @nousduta/api
     envVars:
       - key: NODE_ENV
