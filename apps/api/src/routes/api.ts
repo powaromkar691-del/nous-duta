@@ -7,9 +7,11 @@ import { makeReplyRaw } from '../gmail-content.js';
 import { decrypt, encrypt } from '../security.js';
 import { requireAuth } from '../middleware/auth.js';
 import { runAgent } from '../services/agent.js';
+import { privacyRouter } from './privacy.js';
 
 export const apiRouter = Router();
 apiRouter.use(requireAuth);
+apiRouter.use('/privacy', privacyRouter);
 
 apiRouter.get('/dashboard', async (_req, res) => {
   const [counts, connection, runs, messages, drafts] = await Promise.all([
@@ -39,7 +41,7 @@ apiRouter.get('/dashboard', async (_req, res) => {
     connection,
     runs: runs.rows,
     recentEmails,
-    schedule: { time: '09:00', timezone: env.TIMEZONE, cronUtc: '30 3 * * *', enabled: env.NODE_ENV === 'production' }
+    schedule: { time: '09:00', timezone: env.TIMEZONE, cronUtc: '30 3 * * *', enabled: env.SCHEDULED_JOB_ENABLED }
   });
 });
 
@@ -254,12 +256,13 @@ apiRouter.get('/settings', async (_req, res) => {
     timezone: env.TIMEZONE,
     scheduledTime: '09:00',
     cronUtc: '30 3 * * *',
+    scheduleConfigured: env.SCHEDULED_JOB_ENABLED,
     sendingPolicy: env.SENDING_POLICY,
     initialSyncDays: env.INITIAL_SYNC_DAYS,
     maxAiEmailsPerRun: env.MAX_AI_EMAILS_PER_RUN,
     aiProcessingConsent: Boolean(consent.rows[0]?.accepted_at),
     aiProcessingConsentAt: consent.rows[0]?.accepted_at ?? null,
-    capabilities: { read: true, classify: true, createGmailDraftOnApproval: true, automaticSend: false, delete: false }
+    capabilities: { read: true, classify: true, createGmailDraftOnApproval: true, automaticSend: false, mailboxMutation: false, dataExport: true, localDataDeletion: true }
   });
 });
 
@@ -276,6 +279,24 @@ apiRouter.get('/activity', async (_req, res) => {
 });
 
 apiRouter.get('/health-detail', async (_req, res) => {
-  const connection = await getConnectionSummary();
-  res.json({ ok: true, gmailConnected: Boolean(connection), database: 'connected', sendingPolicy: 'review-only' });
+  const [connection, latestRun, queue, pendingDrafts] = await Promise.all([
+    getConnectionSummary(),
+    query('SELECT id,status,started_at,completed_at,error_message FROM agent_runs ORDER BY started_at DESC LIMIT 1'),
+    query<{ count: string }>('SELECT COUNT(*) AS count FROM emails WHERE analyzed_at IS NULL'),
+    query<{ count: string }>("SELECT COUNT(*) AS count FROM proposed_drafts WHERE status='pending'")
+  ]);
+  res.json({
+    ok: true,
+    database: 'connected',
+    gmailConnected: Boolean(connection),
+    initialSyncComplete: Boolean(connection?.initial_sync_complete),
+    lastSyncAt: connection?.last_synced_at ?? null,
+    latestRun: latestRun.rows[0] ?? null,
+    queuedForAnalysis: Number(queue.rows[0]?.count ?? 0),
+    pendingDrafts: Number(pendingDrafts.rows[0]?.count ?? 0),
+    scheduleEnabled: env.SCHEDULED_JOB_ENABLED,
+    scheduledTime: '09:00',
+    timezone: env.TIMEZONE,
+    sendingPolicy: 'review-only'
+  });
 });
