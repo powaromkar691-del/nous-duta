@@ -53,13 +53,16 @@ async function saveMessage(gmail: gmail_v1.Gmail, messageId: string): Promise<bo
   // A later message in the same thread supersedes older reply suggestions.
   await query(
     `UPDATE emails SET requires_reply=FALSE,updated_at=NOW()
-     WHERE thread_id=$1 AND gmail_message_id<>$2 AND received_at < $3 AND requires_reply=TRUE`,
+     WHERE thread_id=$1 AND gmail_message_id<>$2
+       AND (received_at < $3 OR (received_at = $3 AND gmail_message_id < $2))
+       AND requires_reply=TRUE`,
     [message.threadId, message.id, receivedAt]
   );
   await query(
     `UPDATE proposed_drafts SET status='superseded',updated_at=NOW()
      WHERE status='pending' AND original_message_id IN
-       (SELECT gmail_message_id FROM emails WHERE thread_id=$1 AND gmail_message_id<>$2 AND received_at < $3)`,
+       (SELECT gmail_message_id FROM emails WHERE thread_id=$1 AND gmail_message_id<>$2
+         AND (received_at < $3 OR (received_at = $3 AND gmail_message_id < $2)))`,
     [message.threadId, message.id, receivedAt]
   );
   if (!isInbound) {
