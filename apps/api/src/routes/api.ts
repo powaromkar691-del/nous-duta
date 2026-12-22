@@ -407,7 +407,7 @@ apiRouter.get('/settings', async (_req, res) => {
 const autoSendSettingsSchema = z.object({
   enabled: z.boolean(),
   allowedRecipients: z.array(z.string().email().max(254)).max(20),
-  allowedCategories: z.array(z.enum(AUTO_SEND_CATEGORIES)).min(1).max(AUTO_SEND_CATEGORIES.length),
+  allowedCategories: z.array(z.enum(AUTO_SEND_CATEGORIES)).max(AUTO_SEND_CATEGORIES.length),
   dailyLimit: z.number().int().min(1).max(20),
   confirmation: z.string().optional()
 });
@@ -443,6 +443,10 @@ apiRouter.post('/settings/auto-send', async (req, res) => {
     }
     if (!recipients.length) {
       res.status(400).json({ error: 'Add at least one exact recipient address before enabling automatic replies.' });
+      return;
+    }
+    if (!values.allowedCategories.length) {
+      res.status(400).json({ error: 'Select at least one eligible category before enabling automatic replies.' });
       return;
     }
   }
