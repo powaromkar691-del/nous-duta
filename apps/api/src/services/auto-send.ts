@@ -202,7 +202,7 @@ export async function tryAutoSendReply(draftId: string): Promise<'sent' | 'skipp
         [draftId]
       );
       await client.query(
-        'INSERT INTO audit_logs (action,entity_type,entity_id,details) VALUES ($1,$2,$3::jsonb)',
+        'INSERT INTO audit_logs (action,entity_type,entity_id,details) VALUES ($1,$2,$3,$4::jsonb)',
         ['draft.auto_send_blocked_stale_thread', 'draft', draftId, JSON.stringify({ reason: 'gmail_thread_changed' })]
       );
       await client.query('COMMIT');
@@ -269,6 +269,7 @@ export async function tryAutoSendReply(draftId: string): Promise<'sent' | 'skipp
     return 'skipped';
   } finally {
     if (transactionOpen) await client.query('ROLLBACK').catch(() => undefined);
+    await flushOAuthTokenWrites().catch(() => undefined);
     client.release();
   }
 }
