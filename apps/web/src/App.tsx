@@ -419,15 +419,93 @@ function ActivityView({ runs, activity }: { runs: Run[]; activity: ActivityItem[
   </section>;
 }
 
-function SettingsView({ settings, onConnect, onRevokeConsent, onExportData, onDeleteData, onRun, onRefresh, busy }: { settings: Settings | null; onConnect: () => void; onRevokeConsent: () => void; onExportData: () => void; onDeleteData: () => void; onRun: () => void; onRefresh: () => void; busy: boolean }) {
+function SettingsView({ settings, onConnect, onRevokeConsent, onExportData, onDeleteData, onRun, onRefresh, onSaveAutoSend, busy }: {
+  settings: Settings | null;
+  onConnect: () => void;
+  onRevokeConsent: () => void;
+  onExportData: () => void;
+  onDeleteData: () => void;
+  onRun: () => void;
+  onRefresh: () => void;
+  onSaveAutoSend: (configuration: { enabled: boolean; allowedRecipients: string[]; allowedCategories: AutoSendCategory[]; dailyLimit: number; confirmation?: string }) => Promise<void>;
+  busy: boolean;
+}) {
   const connected = Boolean(settings?.connection);
+  const autoSend = settings?.autoSend;
+  const [autoSendEnabled, setAutoSendEnabled] = useState(autoSend?.enabled ?? false);
+  const [recipientsText, setRecipientsText] = useState((autoSend?.allowedRecipients ?? []).join('\n'));
+  const [categories, setCategories] = useState<AutoSendCategory[]>(autoSend?.allowedCategories ?? ['personal', 'work', 'academic']);
+  const [dailyLimit, setDailyLimit] = useState(autoSend?.dailyLimit ?? 5);
+  const [confirmation, setConfirmation] = useState('');
+
+  useEffect(() => {
+    setAutoSendEnabled(autoSend?.enabled ?? false);
+    setRecipientsText((autoSend?.allowedRecipients ?? []).join('\n'));
+    setCategories(autoSend?.allowedCategories ?? ['personal', 'work', 'academic']);
+    setDailyLimit(autoSend?.dailyLimit ?? 5);
+    setConfirmation('');
+  }, [autoSend]);
+
+  const recipientList = [...new Set(recipientsText.split(/[;,\\n]/).map((address) => address.trim().toLowerCase()).filter(Boolean))];
+  const canSaveAutoSend = !busy &&
+    (!autoSendEnabled || (
+      connected &&
+      Boolean(settings?.aiProcessingConsent) &&
+      recipientList.length > 0 &&
+      categories.length > 0 &&
+      confirmation === 'ENABLE_AUTO_SEND'
+    ));
+
+  function toggleCategory(category: AutoSendCategory, checked: boolean) {
+    setCategories((current) => checked
+      ? [...new Set([...current, category])]
+      : current.filter((value) => value !== category));
+  }
+
   return <section className="page-content"><div className="page-heading"><div><div className="eyebrow">CONFIGURATION</div><h1>Agent settings<span className="heading-period">.</span></h1><p>Mailbox connection, schedule and the guardrails that govern the agent.</p></div><Button variant="secondary" onClick={onRefresh} disabled={busy}><RefreshCw size={15} /> Refresh status</Button></div>
-    <div className="settings-grid"><div className="panel setting-card"><div className="setting-icon"><Mail size={19} /></div><div className="setting-title"><h3>Gmail connection</h3><Badge tone={connected ? 'green' : 'orange'}>{connected ? 'Connected' : 'Not connected'}</Badge></div><p>{settings?.connection?.email || 'Connect a Google account to allow mailbox analysis and draft creation.'}</p><div className="setting-foot">{connected ? `Initial scan ${settings?.connection?.initial_sync_complete ? 'completed' : 'pending'} · Last sync ${formatDate(settings?.connection?.last_synced_at)}` : 'OAuth uses offline access so cloud runs can work while you are away.'}</div><Button variant="secondary" onClick={onConnect}>{connected ? 'Reconnect Gmail' : 'Connect Gmail'} <ArrowUpRight size={15} /></Button></div>
+    <div className="settings-grid">
+      <div className="panel setting-card"><div className="setting-icon"><Mail size={19} /></div><div className="setting-title"><h3>Gmail connection</h3><Badge tone={connected ? 'green' : 'orange'}>{connected ? 'Connected' : 'Not connected'}</Badge></div><p>{settings?.connection?.email || 'Connect a Google account to allow mailbox analysis and draft creation.'}</p><div className="setting-foot">{connected ? `Initial scan ${settings?.connection?.initial_sync_complete ? 'completed' : 'pending'} · Last sync ${formatDate(settings?.connection?.last_synced_at)}` : 'OAuth uses offline access so cloud runs can work while you are away.'}</div><Button variant="secondary" onClick={onConnect}>{connected ? 'Reconnect Gmail' : 'Connect Gmail'} <ArrowUpRight size={15} /></Button></div>
       <div className="panel setting-card"><div className="setting-icon"><Clock3 size={19} /></div><div className="setting-title"><h3>Daily automation</h3><Badge tone={settings?.scheduleConfigured ? 'green' : 'orange'}>{settings?.scheduleConfigured ? 'Enabled' : 'Not verified'}</Badge></div><p>Scheduled execution is handled by the cloud scheduler, not by a timer on your laptop. The dashboard shows enabled only after the deployment explicitly confirms the schedule.</p><div className="schedule-detail"><span>India time</span><b>{settings?.scheduledTime || '09:00'} · {settings?.timezone || 'Asia/Kolkata'}</b><span>UTC cron expression</span><b className="mono">{settings?.cronUtc || '30 3 * * *'}</b></div><Button variant="secondary" onClick={onRun} disabled={busy || !connected}>Run agent now <Zap size={15} /></Button></div>
-      <div className="panel setting-card"><div className="setting-icon"><ShieldCheck size={19} /></div><div className="setting-title"><h3>Approval and safety</h3><Badge tone="blue">Review-only</Badge></div><p>The agent prepares suggested replies, but every Gmail action that changes the mailbox requires your approval.</p><div className="capability-list"><span><CheckCircle2 size={15} /> Read and classify email</span><span><CheckCircle2 size={15} /> Create a Gmail draft after approval</span><span><X size={15} /> Send email automatically</span><span><X size={15} /> Delete, archive or forward messages</span></div></div>
-      <div className="panel setting-card"><div className="setting-icon"><Sparkles size={19} /></div><div className="setting-title"><h3>Intelligence settings</h3><Badge>OpenAI</Badge></div><p>AI analyses email content for priority, summaries, actions, bounce notifications and reply suggestions.</p><div className="schedule-detail"><span>Historical scan window</span><b>{settings?.initialSyncDays ?? 90} days</b><span>Maximum AI messages per run</span><b>{settings?.maxAiEmailsPerRun ?? 250}</b><span>Sending policy</span><b>Approval required</b></div></div>
+      <div className="panel setting-card"><div className="setting-icon"><ShieldCheck size={19} /></div><div className="setting-title"><h3>Approval and safety</h3><Badge tone={autoSend?.enabled ? 'green' : 'blue'}>{autoSend?.enabled ? 'Owner opt-in active' : 'Review-first'}</Badge></div><p>Manual review remains the default. Only replies that pass every owner-defined rule can be sent automatically.</p><div className="capability-list"><span><CheckCircle2 size={15} /> Read and classify email</span><span><CheckCircle2 size={15} /> Create a Gmail draft after approval</span><span><CheckCircle2 size={15} /> Owner-authorized automatic replies</span><span><X size={15} /> Delete, archive or forward messages</span></div></div>
+      <div className="panel setting-card"><div className="setting-icon"><Sparkles size={19} /></div><div className="setting-title"><h3>Intelligence settings</h3><Badge>OpenAI</Badge></div><p>AI analyses email content for priority, summaries, actions, bounce notifications and reply suggestions.</p><div className="schedule-detail"><span>Historical scan window</span><b>{settings?.initialSyncDays ?? 90} days</b><span>Maximum AI messages per run</span><b>{settings?.maxAiEmailsPerRun ?? 250}</b><span>Sending policy</span><b>{autoSend?.enabled ? 'Owner opt-in' : 'Approval required'}</b></div></div>
     </div>
-    <div className="panel setting-card consent-setting"><div className="setting-title"><h3>AI data processing consent</h3><Badge tone={settings?.aiProcessingConsent ? 'green' : 'orange'}>{settings?.aiProcessingConsent ? 'Active' : 'Not accepted'}</Badge></div><p>NousDūta sends message text and selected headers to OpenAI for classification, summarisation and reply suggestions. Revoking consent stops future AI processing, but does not erase content already stored in your database.</p><div className="setting-foot">{settings?.aiProcessingConsentAt ? `Accepted ${formatDate(settings.aiProcessingConsentAt)}` : 'Consent is required before Gmail can be connected.'}</div><div className="setting-actions">{!settings?.aiProcessingConsent ? <Button onClick={onConnect}>Review privacy notice</Button> : <Button variant="danger" onClick={onRevokeConsent} disabled={busy}>Revoke AI consent</Button>}</div></div>
+
+    <div className="panel setting-card consent-setting auto-send-setting">
+      <div className="setting-title"><h3>Optional automatic replies</h3><Badge tone={autoSend?.enabled ? 'green' : 'orange'}>{autoSend?.enabled ? 'Enabled' : 'Off by default'}</Badge></div>
+      <p>Enable only when you want NousDūta to send narrowly scoped replies on your behalf. This is separate from AI-processing consent and is disabled unless you explicitly opt in here.</p>
+      <label className="automation-toggle">
+        <input type="checkbox" checked={autoSendEnabled} disabled={!connected || !settings?.aiProcessingConsent} onChange={(event) => { setAutoSendEnabled(event.target.checked); setConfirmation(''); }} />
+        <span><strong>Allow automatic sending</strong><small>{!connected ? 'Connect Gmail first.' : !settings?.aiProcessingConsent ? 'Accept AI-processing consent first.' : 'You can disable this at any time from Settings.'}</small></span>
+      </label>
+      <label className="automation-field">Exact recipient addresses allowed for automatic replies
+        <textarea rows={4} value={recipientsText} onChange={(event) => setRecipientsText(event.target.value)} placeholder="person@example.com&#10;colleague@example.com" />
+        <small>One address per line (commas or semicolons also work). Replies to any other address stay in Draft approvals.</small>
+      </label>
+      <div className="automation-field"><span>Categories eligible for automatic replies</span>
+        <div className="automation-category-list">
+          {(['personal', 'work', 'academic'] as const).map((category) => <label key={category}><input type="checkbox" checked={categories.includes(category)} onChange={(event) => toggleCategory(category, event.target.checked)} /> {category[0].toUpperCase() + category.slice(1)}</label>)}
+        </div>
+        <small>Finance, shopping, travel, promotional, newsletter, notification and bounce categories are never auto-sent.</small>
+      </div>
+      <label className="automation-field">Maximum automatic sends in a rolling 24-hour period
+        <input type="number" min={1} max={20} value={dailyLimit} onChange={(event) => setDailyLimit(Math.min(20, Math.max(1, Number(event.target.value) || 1)))} />
+      </label>
+      <div className="schedule-detail"><span>Sent in the last 24 hours</span><b>{autoSend?.sentLast24Hours ?? 0} / {autoSend?.dailyLimit ?? 5}</b><span>Minimum AI confidence</span><b>{Math.round((autoSend?.minConfidence ?? 0.95) * 100)}%</b><span>Maximum source-message age</span><b>{autoSend?.maxSourceAgeHours ?? 24} hours</b></div>
+      <div className="automation-safety-note"><ShieldCheck size={16} /><span>Only fresh, latest unanswered inbound messages are eligible. The exact Reply-To/From address must match your allowlist. Spam, trash, drafts, bounces and promotional messages are blocked. Uncertain Gmail send outcomes are never retried automatically; you must check Gmail Sent.</span></div>
+      {autoSendEnabled && <label className="automation-field automation-confirm">Type <code>ENABLE_AUTO_SEND</code> to confirm that you authorize NousDūta to send eligible replies.
+        <input value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="off" spellCheck={false} placeholder="ENABLE_AUTO_SEND" />
+      </label>}
+      <div className="setting-actions"><Button onClick={() => void onSaveAutoSend({
+        enabled: autoSendEnabled,
+        allowedRecipients: recipientList,
+        allowedCategories: categories,
+        dailyLimit,
+        ...(autoSendEnabled ? { confirmation } : {})
+      })} disabled={!canSaveAutoSend}>Save automatic reply settings</Button></div>
+      <div className="setting-foot">The default is off. Disabling automation stops future automatic sends; any message already in-flight may finish before the setting change is confirmed.</div>
+    </div>
+
+    <div className="panel setting-card consent-setting"><div className="setting-title"><h3>AI data processing consent</h3><Badge tone={settings?.aiProcessingConsent ? 'green' : 'orange'}>{settings?.aiProcessingConsent ? 'Active' : 'Not accepted'}</Badge></div><p>NousDūta sends message text and selected headers to OpenAI for classification, summarisation and reply suggestions. Revoking consent also disables automatic sending, but does not erase content already stored in your database.</p><div className="setting-foot">{settings?.aiProcessingConsentAt ? `Accepted ${formatDate(settings.aiProcessingConsentAt)}` : 'Consent is required before Gmail can be connected.'}</div><div className="setting-actions">{!settings?.aiProcessingConsent ? <Button onClick={onConnect}>Review privacy notice</Button> : <Button variant="danger" onClick={onRevokeConsent} disabled={busy}>Revoke AI consent</Button>}</div></div>
     <div className="panel setting-card consent-setting">
       <div className="setting-title"><h3>Your data</h3><Badge tone="blue">Account controls</Badge></div>
       <p>Download a portable copy of the mailbox data stored by NousDūta, or permanently remove the application's local data and Google OAuth credentials. These controls do not change messages or drafts inside Gmail.</p>
@@ -440,7 +518,6 @@ function SettingsView({ settings, onConnect, onRevokeConsent, onExportData, onDe
     <div className="privacy-callout"><ShieldCheck size={18} /><div><strong>Private data handling</strong><p>OAuth tokens and stored message bodies are encrypted by the application. OpenAI API inputs are sent with storage disabled; provider abuse-monitoring retention may still apply. Review provider data controls and Google OAuth restricted-scope requirements before connecting a personal mailbox.</p></div></div>
   </section>;
 }
-
 
 function GmailConsentModal({ checked, busy, onCheckedChange, onCancel, onConfirm }: {
   checked: boolean; busy: boolean; onCheckedChange: (value: boolean) => void; onCancel: () => void; onConfirm: () => void;
