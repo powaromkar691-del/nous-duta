@@ -1,6 +1,4 @@
 <div align="center">
-  <img src="assets/nousduta-mark.svg" alt="NousDūta — Intelligence in Motion" width="540" />
-  <br />
   <h1>NousDūta</h1>
   <p><strong>A more considered way to manage your inbox.</strong></p>
   <p>It keeps track of important conversations, remembers what needs follow-up, and prepares replies with the right context — while you get on with your day.</p>
@@ -292,7 +290,6 @@ For the reasoning behind the current stack and trade-offs, see [`docs/RESEARCH-D
 ---
 
 <div align="center">
-  <img src="assets/nousduta-monogram.png" alt="NousDūta visual identity concept" width="380" />
   <p><strong>NousDūta</strong> · Intelligence in motion.</p>
   <sub>Built for a quieter inbox and clearer next steps.</sub>
 </div>
