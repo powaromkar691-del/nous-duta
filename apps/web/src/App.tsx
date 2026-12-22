@@ -16,9 +16,11 @@ type Dashboard = {
 };
 type Run = { id: string; status: string; trigger_type: string; started_at: string; completed_at: string | null; synced_count: number; analyzed_count: number; drafts_created: number; error_message?: string | null };
 type Email = { gmail_message_id: string; thread_id?: string; from_name: string | null; from_email: string | null; subject: string; received_at: string | null; category: string | null; priority: string | null; requires_reply: boolean; is_bounce: boolean; analysis_state?: 'pending' | 'retrying' | 'completed' | 'failed'; analysis_attempts?: number; last_analysis_error?: string | null; snippet?: string; body?: string; analysis?: { summary?: string; actionItems?: string[]; deadlines?: { item: string; date: string | null }[]; confidence?: number } | null };
-type Draft = { id: string; to_email: string; subject: string; body: string; status: string; created_at: string; from_name: string | null; from_email: string | null; original_subject: string };
+type Draft = { id: string; to_email: string; subject: string; body: string; status: string; created_at: string; from_name: string | null; from_email: string | null; original_subject: string; gmail_sent_message_id?: string | null; sent_at?: string | null };
+type AutoSendCategory = 'personal' | 'work' | 'academic';
+type AutoSendSettings = { enabled: boolean; allowedRecipients: string[]; allowedCategories: AutoSendCategory[]; dailyLimit: number; sentLast24Hours: number; minConfidence: number; maxSourceAgeHours: number };
 type ActivityItem = { id: number; action: string; entity_type: string | null; entity_id: string | null; details: Record<string, unknown>; created_at: string };
-type Settings = { connection: Dashboard['connection']; timezone: string; scheduledTime: string; cronUtc: string; sendingPolicy: string; initialSyncDays: number; maxAiEmailsPerRun: number; aiProcessingConsent: boolean; aiProcessingConsentAt: string | null; scheduleConfigured: boolean; capabilities: Record<string, boolean> };
+type Settings = { connection: Dashboard['connection']; timezone: string; scheduledTime: string; cronUtc: string; sendingPolicy: string; initialSyncDays: number; maxAiEmailsPerRun: number; aiProcessingConsent: boolean; aiProcessingConsentAt: string | null; scheduleConfigured: boolean; capabilities: Record<string, boolean>; autoSend: AutoSendSettings };
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
@@ -230,6 +232,32 @@ export default function App() {
     notify('Draft changes saved.'); await loadWorkspace();
   }
 
+  async function saveAutoSend(configuration: { enabled: boolean; allowedRecipients: string[]; allowedCategories: AutoSendCategory[]; dailyLimit: number; confirmation?: string }) {
+    setBusy(true); setError('');
+    try {
+      const result = await api<{ message: string }>('/api/settings/auto-send', { method: 'POST', body: JSON.stringify(configuration) });
+      await loadWorkspace();
+      notify(result.message);
+    } catch (e) { reportError(e); }
+    finally { setBusy(false); }
+  }
+
+  async function reconcileAutoSend(id: string, resolution: 'sent' | 'not_sent') {
+    const prompt = resolution === 'sent'
+      ? 'Confirm only after you can see this reply in Gmail Sent. Mark it as sent?'
+      : 'Confirm that you checked Gmail Sent and the reply is not there. This will return it to review, not automatic sending.';
+    if (!window.confirm(prompt)) return;
+    setBusy(true); setError('');
+    try {
+      const result = await api<{ message: string }>(`/api/drafts/${id}/reconcile-send`, {
+        method: 'POST', body: JSON.stringify({ resolution, confirmation: 'I_CHECKED_GMAIL_SENT' })
+      });
+      await loadWorkspace();
+      notify(result.message);
+    } catch (e) { reportError(e); }
+    finally { setBusy(false); }
+  }
+
   const filteredEmails = useMemo(() => {
     const query = search.toLowerCase().trim();
     return emails.filter((email) => !query || `${email.subject} ${email.from_name} ${email.from_email} ${email.analysis?.summary}`.toLowerCase().includes(query));
@@ -267,15 +295,15 @@ export default function App() {
       </header>
       {(message || error) && <div className={`toast ${error ? 'toast-error' : ''}`}><span>{error || message}</span><button onClick={() => { setMessage(''); setError(''); }}><X size={15} /></button></div>}
 
-      {!connected && view !== 'settings' && <div className="connect-banner"><div className="banner-icon"><Mail size={20} /></div><div><strong>Connect your Gmail account to activate NousDūta</strong><p>Read-only analysis plus Gmail draft creation after your approval. Nothing is sent automatically.</p></div><Button onClick={() => openGmailConsent()}>Connect Gmail <ArrowUpRight size={15} /></Button></div>}
+      {!connected && view !== 'settings' && <div className="connect-banner"><div className="banner-icon"><Mail size={20} /></div><div><strong>Connect your Gmail account to activate NousDūta</strong><p>Read and analyse email, then prepare replies. Automatic sending remains off until the mailbox owner explicitly enables it in Settings.</p></div><Button onClick={() => openGmailConsent()}>Connect Gmail <ArrowUpRight size={15} /></Button></div>}
 
-      {view === 'overview' && <DashboardView dashboard={dashboard} onNavigate={setView} onRefresh={refresh} onRun={runNow} busy={busy} />}
+      {view === 'overview' && <DashboardView dashboard={dashboard} onNavigate={setView} onRefresh={refresh} onRun={runNow} busy={busy} autoSendEnabled={Boolean(settings?.autoSend.enabled)} />}
       {view === 'emails' && <EmailsView emails={filteredEmails} search={search} setSearch={setSearch} onRetryAnalysis={retryEmailAnalysis} busy={busy} />}
-      {view === 'drafts' && <DraftsView drafts={drafts} onApprove={approveDraft} onReject={rejectDraft} onSave={saveDraft} busy={busy} />}
+      {view === 'drafts' && <DraftsView drafts={drafts} onApprove={approveDraft} onReject={rejectDraft} onSave={saveDraft} onReconcileSend={reconcileAutoSend} busy={busy} autoSendEnabled={Boolean(settings?.autoSend.enabled)} />}
       {view === 'activity' && <ActivityView runs={runs} activity={activity} />}
-      {view === 'settings' && <SettingsView settings={settings} onConnect={openGmailConsent} onRevokeConsent={revokeAiConsent} onExportData={exportPersonalData} onDeleteData={openDeleteData} onRun={runNow} onRefresh={refresh} busy={busy} />}
+      {view === 'settings' && <SettingsView settings={settings} onConnect={openGmailConsent} onRevokeConsent={revokeAiConsent} onExportData={exportPersonalData} onDeleteData={openDeleteData} onRun={runNow} onRefresh={refresh} onSaveAutoSend={saveAutoSend} busy={busy} />}
 
-      <footer className="footer"><span>NousDūta · Private email intelligence</span><span><ShieldCheck size={13} /> Review-first mode is active</span></footer>
+      <footer className="footer"><span>NousDūta · Private email intelligence</span><span><ShieldCheck size={13} /> {settings?.autoSend.enabled ? 'Owner-authorized auto-send is active' : 'Review-first mode is active'}</span></footer>
       {showConsent && <GmailConsentModal checked={consentChecked} busy={busy} onCheckedChange={setConsentChecked} onCancel={() => setShowConsent(false)} onConfirm={confirmGmailConsent} />}
       {showDeleteData && <DeleteDataModal
         confirmation={deleteConfirmation}
@@ -301,13 +329,13 @@ function Login({ onLogin, busy, error }: { onLogin: (password: string) => void; 
   </div><div className="login-wordmark">NOUSDŪTA <span>PERSONAL AGENT</span></div></div>;
 }
 
-function DashboardView({ dashboard, onNavigate, onRefresh, onRun, busy }: { dashboard: Dashboard | null; onNavigate: (view: View) => void; onRefresh: () => void; onRun: () => void; busy: boolean }) {
+function DashboardView({ dashboard, onNavigate, onRefresh, onRun, busy, autoSendEnabled }: { dashboard: Dashboard | null; onNavigate: (view: View) => void; onRefresh: () => void; onRun: () => void; busy: boolean; autoSendEnabled: boolean }) {
   const stats = dashboard?.stats;
   const needsSetup = !dashboard?.connection;
   const recentRuns = dashboard?.runs ?? [];
   return <section className="page-content">
     <div className="page-heading"><div><div className="eyebrow">{new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date()).toUpperCase()} · YOUR DAILY BRIEFING</div><h1>Good morning<span className="heading-period">.</span></h1><p>Your mailbox, distilled into what matters.</p></div><div className="heading-actions"><Button variant="secondary" onClick={onRefresh} disabled={busy}><RefreshCw size={15} /> Refresh</Button><Button onClick={onRun} disabled={busy || needsSetup}><Zap size={15} /> Run agent now</Button></div></div>
-    <div className="hero-panel"><div className="hero-copy"><div className="hero-kicker"><span className="hero-spark"><Sparkles size={13} /></span> YOUR EMAIL, UNDER CONTROL</div><h2>Less inbox. <em>More focus.</em></h2><p>NousDūta scans your mailbox, surfaces important conversations, finds next actions and prepares thoughtful replies for your approval.</p><div className="hero-meta"><span><Clock3 size={14} /> Next run at 09:00 IST</span><span><ShieldCheck size={14} /> Never sends without approval</span></div></div><div className="hero-visual"><div className="orbit orbit-a" /><div className="orbit orbit-b" /><div className="hero-core"><Sparkles size={34} /></div><div className="float-card float-card-top"><span className="float-dot" /><div><b>Inbox intelligence</b><small>Continuous context</small></div><CheckCircle2 size={17} /></div><div className="float-card float-card-bottom"><span className="mini-icon"><FilePenLine size={16} /></span><div><b>Reply ready</b><small>Waiting for your review</small></div></div></div></div>
+    <div className="hero-panel"><div className="hero-copy"><div className="hero-kicker"><span className="hero-spark"><Sparkles size={13} /></span> YOUR EMAIL, UNDER CONTROL</div><h2>Less inbox. <em>More focus.</em></h2><p>NousDūta scans your mailbox, surfaces important conversations, finds next actions and prepares thoughtful replies for your approval.</p><div className="hero-meta"><span><Clock3 size={14} /> Next run at 09:00 IST</span><span><ShieldCheck size={14} /> {autoSendEnabled ? 'Owner rules gate automatic replies' : 'Never sends without owner opt-in'}</span></div></div><div className="hero-visual"><div className="orbit orbit-a" /><div className="orbit orbit-b" /><div className="hero-core"><Sparkles size={34} /></div><div className="float-card float-card-top"><span className="float-dot" /><div><b>Inbox intelligence</b><small>Continuous context</small></div><CheckCircle2 size={17} /></div><div className="float-card float-card-bottom"><span className="mini-icon"><FilePenLine size={16} /></span><div><b>Reply ready</b><small>Waiting for your review</small></div></div></div></div>
     <div className="section-head"><div><h2>Mailbox pulse</h2><p>Overview of your latest email activity</p></div><span className="muted-label">LAST 90 DAYS · INITIAL SYNC</span></div>
     <div className="stats-grid">
       <StatCard label="Emails indexed" value={stats?.total ?? 0} note="Across mailbox folders" icon={Mail} tone="purple" />
@@ -366,17 +394,17 @@ function EmailsView({ emails, search, setSearch, onRetryAnalysis, busy }: { emai
   </section>;
 }
 
-function DraftsView({ drafts, onApprove, onReject, onSave, busy }: { drafts: Draft[]; onApprove: (id: string) => void; onReject: (id: string) => void; onSave: (id: string, body: string) => Promise<void>; busy: boolean }) {
+function DraftsView({ drafts, onApprove, onReject, onSave, onReconcileSend, busy, autoSendEnabled }: { drafts: Draft[]; onApprove: (id: string) => void; onReject: (id: string) => void; onSave: (id: string, body: string) => Promise<void>; onReconcileSend: (id: string, resolution: 'sent' | 'not_sent') => void; busy: boolean; autoSendEnabled: boolean }) {
   const [edits, setEdits] = useState<Record<string, string>>({});
   const pending = drafts.filter((draft) => draft.status === 'pending');
   const completed = drafts.filter((draft) => draft.status !== 'pending');
   return <section className="page-content"><div className="page-heading"><div><div className="eyebrow">HUMAN-IN-THE-LOOP</div><h1>Draft approvals<span className="heading-period">.</span></h1><p>Every suggested reply stays under your control until you approve it.</p></div><div className="result-count"><span className="status-dot online" /> {pending.length} pending review</div></div>
-    <div className="approval-banner"><div className="approval-icon"><ShieldCheck size={21} /></div><div><strong>Nothing is sent automatically</strong><p>Approving a reply saves it to your Gmail Drafts folder. You still send it yourself from Gmail.</p></div></div>
+    <div className="approval-banner"><div className="approval-icon"><ShieldCheck size={21} /></div><div><strong>{autoSendEnabled ? 'Only owner-authorized matches may be sent' : 'Automatic sending is off'}</strong><p>Replies that do not satisfy your saved automation rules remain here for review. Approving one saves it to Gmail Drafts; it is not sent by that approval.</p></div></div>
     {pending.length ? <div className="draft-list">{pending.map((draft) => <div className="panel draft-card" key={draft.id}><div className="draft-card-head"><div className="draft-avatar"><FilePenLine size={18} /></div><div className="draft-head-text"><strong>Reply to {draft.from_name || draft.to_email}</strong><span>Re: {draft.original_subject || draft.subject}</span></div><Badge tone="orange">Awaiting approval</Badge></div><div className="draft-meta"><span>TO <b>{draft.to_email}</b></span><span>CREATED <b>{formatDate(draft.created_at)}</b></span></div><div className="draft-subject"><span>SUBJECT</span><strong>{draft.subject}</strong></div><label className="draft-label">SUGGESTED REPLY</label><textarea value={edits[draft.id] ?? draft.body} onChange={(e) => setEdits((previous) => ({ ...previous, [draft.id]: e.target.value }))} rows={7} />
       <div className="draft-actions"><span className="draft-hint"><Sparkles size={14} /> AI-generated · Review before approval</span><div><Button variant="danger" onClick={() => onReject(draft.id)} disabled={busy}><X size={15} /> Reject</Button><Button variant="secondary" onClick={() => void onSave(draft.id, edits[draft.id] ?? draft.body)} disabled={busy || edits[draft.id] === undefined}><Check size={15} /> Save edits</Button><Button onClick={() => onApprove(draft.id)} disabled={busy}><CheckCircle2 size={15} /> Approve to Gmail Drafts</Button></div></div>
     </div>)}</div> : <div className="panel empty-drafts"><EmptyState icon={CheckCircle2} title="You're all caught up" detail="There are no replies awaiting your review. New suggestions will appear here after an agent run." /></div>}
     {completed.length > 0 && <div className="section-head completed-head"><div><h2>Previously reviewed</h2><p>Drafts already approved or rejected</p></div></div>}
-    {completed.map((draft) => <div className="completed-draft" key={draft.id}><div><strong>{draft.subject}</strong><span>{draft.to_email}</span></div><Badge tone={draft.status === 'created_in_gmail' ? 'green' : 'neutral'}>{draft.status === 'created_in_gmail' ? 'Saved to Gmail Drafts' : draft.status === 'creating' ? 'Saving to Gmail...' : draft.status === 'superseded' ? 'Superseded by later message' : draft.status === 'failed' ? 'Needs Gmail check' : 'Rejected'}</Badge></div>)}
+    {completed.map((draft) => <div className="completed-draft" key={draft.id}><div><strong>{draft.subject}</strong><span>{draft.to_email}{draft.sent_at ? ` · ${formatDate(draft.sent_at)}` : ''}</span></div><Badge tone={draft.status === 'sent_automatically' || draft.status === 'created_in_gmail' ? 'green' : draft.status === 'send_failed' ? 'red' : 'neutral'}>{draft.status === 'sent_automatically' ? 'Sent automatically' : draft.status === 'created_in_gmail' ? 'Saved to Gmail Drafts' : draft.status === 'creating' ? 'Saving to Gmail...' : draft.status === 'sending' ? 'Sending…' : draft.status === 'send_failed' ? 'Send outcome unclear' : draft.status === 'superseded' ? 'Superseded by later message' : draft.status === 'failed' ? 'Needs Gmail check' : 'Rejected'}</Badge>{draft.status === 'send_failed' && <div className="send-reconcile-actions"><span>Check Gmail Sent before choosing either option.</span><Button variant="secondary" onClick={() => onReconcileSend(draft.id, 'sent')} disabled={busy}>I found it in Sent</Button><Button variant="danger" onClick={() => onReconcileSend(draft.id, 'not_sent')} disabled={busy}>It is not in Sent</Button></div>}</div>)}
   </section>;
 }
 
