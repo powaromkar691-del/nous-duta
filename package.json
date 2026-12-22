@@ -21,6 +21,6 @@
     "db:rotate-key": "npm run build -w @nousduta/api && npm run db:rotate-key -w @nousduta/api"
   },
   "devDependencies": {
-    "concurrently": "^9.2.1"
+    "concurrently": "^10.1.0"
   }
 }
