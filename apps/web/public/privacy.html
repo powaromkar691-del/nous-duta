@@ -73,8 +73,10 @@
   <section>
     <h2>5. Consent, retention, and deletion</h2>
     <p>The dashboard asks for explicit consent before Gmail can be connected and before message content is processed by OpenAI. You can revoke AI-processing consent in Settings. Revocation blocks future analysis and draft approval.</p>
-    <p>Revoking consent does not delete emails, summaries, OAuth credentials, audit logs, or drafts already stored. The current application does not yet provide a complete in-product export or deletion workflow. Data remains in the configured database until the database owner deletes it or the database itself is removed. Removing a deployment or revoking Google access alone does not erase existing database records.</p>
-    <p>You can revoke NousDūta's Google access through your <a href="https://myaccount.google.com/permissions" target="_blank" rel="noreferrer">Google Account third-party access settings</a>. This stops future Gmail API access but does not delete the data already stored by the application.</p>
+    <p>Revoking AI-processing consent stops future AI analysis and blocks draft approval, but it does not delete information already stored. Data has no automatic expiry in the current release and remains in PostgreSQL until you use the deletion control or the database owner removes it.</p>
+    <p>Settings provides a downloadable JSON export of stored mailbox content, analysis, draft suggestions, run history, and audit records. OAuth tokens, session cookies, and encryption keys are deliberately excluded from the export.</p>
+    <p>Settings also provides a permanent local-data deletion action. It requires the workspace password and the exact confirmation phrase <code>DELETE_MY_DATA</code>. It removes locally stored mailbox records, proposed-draft metadata, OAuth credentials, consent records, run history, and active dashboard sessions. The application attempts to revoke Google OAuth access as part of this action. A minimal deletion audit event is retained without mailbox content or account identifiers.</p>
+    <p>Local deletion does not delete email messages or existing Gmail drafts from your Google account. If Google token revocation cannot be confirmed, revoke NousDūta's Google access through your <a href="https://myaccount.google.com/permissions" target="_blank" rel="noreferrer">Google Account third-party access settings</a>. Data already included in provider logs or external database backups follows those providers' retention and backup lifecycles.</p>
   </section>
 
   <section>
