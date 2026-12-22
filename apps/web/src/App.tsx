@@ -113,6 +113,20 @@ export default function App() {
     return () => { active = false; };
   }, [loadWorkspace]);
 
+  useEffect(() => {
+    if (!mobileNav) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === 'Escape') setMobileNav(false);
+    }
+    window.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [mobileNav]);
+
   const notify = (text: string) => { setMessage(text); setError(''); window.setTimeout(() => setMessage(''), 4500); };
   const reportError = (reason: unknown) => { setError(reason instanceof Error ? reason.message : 'Something went wrong.'); setMessage(''); };
 
@@ -502,8 +516,8 @@ function SettingsView({ settings, onConnect, onRevokeConsent, onExportData, onDe
     setConfirmation('');
   }, [autoSend]);
 
-  const recipientList = [...new Set(recipientsText.split(/[;,\\r\\n]+/).map((address) => address.trim().toLowerCase()).filter(Boolean))];
-  const recipientIsValid = (address: string) => /^[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+$/.test(address);
+  const recipientList = [...new Set(recipientsText.split(/[;,\r\n]+/).map((address) => address.trim().toLowerCase()).filter(Boolean))];
+  const recipientIsValid = (address: string) => /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(address);
   const invalidRecipients = recipientList.filter((address) => !recipientIsValid(address));
   const canSaveAutoSend = !busy &&
     (!autoSendEnabled || (
@@ -526,7 +540,7 @@ function SettingsView({ settings, onConnect, onRevokeConsent, onExportData, onDe
   return <section className="page-content"><div className="page-heading"><div><div className="eyebrow">CONFIGURATION</div><h1>Agent settings<span className="heading-period">.</span></h1><p>Mailbox connection, schedule and the guardrails that govern the agent.</p></div><Button variant="secondary" onClick={onRefresh} disabled={busy}><RefreshCw size={15} /> Refresh status</Button></div>
     <div className="settings-grid">
       <div className="panel setting-card"><div className="setting-icon"><Mail size={19} /></div><div className="setting-title"><h3>Gmail connection</h3><Badge tone={connected ? 'green' : 'orange'}>{connected ? 'Connected' : 'Not connected'}</Badge></div><p>{settings?.connection?.email || 'Connect a Google account to allow mailbox analysis and draft creation.'}</p><div className="setting-foot">{connected ? `Initial scan ${settings?.connection?.initial_sync_complete ? 'completed' : 'pending'} · Last sync ${formatDate(settings?.connection?.last_synced_at)}` : 'OAuth uses offline access so cloud runs can work while you are away.'}</div><Button variant="secondary" onClick={onConnect}>{connected ? 'Reconnect Gmail' : 'Connect Gmail'} <ArrowUpRight size={15} /></Button></div>
-      <div className="panel setting-card"><div className="setting-icon"><Clock3 size={19} /></div><div className="setting-title"><h3>Daily automation</h3><Badge tone={settings?.scheduleConfigured ? 'green' : 'orange'}>{settings?.scheduleConfigured ? 'Enabled' : 'Not verified'}</Badge></div><p>Scheduled execution is handled by the cloud scheduler, not by a timer on your laptop. The dashboard shows enabled only after the deployment explicitly confirms the schedule.</p><div className="schedule-detail"><span>India time</span><b>{settings?.scheduledTime || '09:00'} · {settings?.timezone || 'Asia/Kolkata'}</b><span>UTC cron expression</span><b className="mono">{settings?.cronUtc || '30 3 * * *'}</b></div><Button variant="secondary" onClick={onRun} disabled={busy || !connected}>Run agent now <Zap size={15} /></Button></div>
+      <div className="panel setting-card"><div className="setting-icon"><Clock3 size={19} /></div><div className="setting-title"><h3>Daily automation</h3><Badge tone={settings?.scheduleConfigured ? 'green' : 'orange'}>{settings?.scheduleConfigured ? 'Enabled' : 'Not verified'}</Badge></div><p>Scheduled execution is handled by the cloud scheduler, not by a timer on your laptop. The dashboard shows enabled only after the deployment explicitly confirms the schedule.</p><div className="schedule-detail"><span>India time</span><b>{settings?.scheduledTime || '09:00'} · {settings?.timezone || 'Asia/Kolkata'}</b><span>UTC cron expression</span><b className="mono">{settings?.cronUtc || '30 3 * * *'}</b></div><Button variant="secondary" onClick={onRun} disabled={busy || !connected || !settings?.aiProcessingConsent}>Run agent now <Zap size={15} /></Button></div>
       <div className="panel setting-card"><div className="setting-icon"><ShieldCheck size={19} /></div><div className="setting-title"><h3>Approval and safety</h3><Badge tone={autoSend?.enabled ? 'green' : 'blue'}>{autoSend?.enabled ? 'Owner opt-in active' : 'Review-first'}</Badge></div><p>Manual review remains the default. Only replies that pass every owner-defined rule can be sent automatically.</p><div className="capability-list"><span><CheckCircle2 size={15} /> Read and classify email</span><span><CheckCircle2 size={15} /> Create a Gmail draft after approval</span><span><CheckCircle2 size={15} /> Owner-authorized automatic replies</span><span><X size={15} /> Delete, archive or forward messages</span></div></div>
       <div className="panel setting-card"><div className="setting-icon"><Sparkles size={19} /></div><div className="setting-title"><h3>Intelligence settings</h3><Badge>OpenAI</Badge></div><p>AI analyses email content for priority, summaries, actions, bounce notifications and reply suggestions.</p><div className="schedule-detail"><span>Historical scan window</span><b>{settings?.initialSyncDays ?? 90} days</b><span>Maximum AI messages per run</span><b>{settings?.maxAiEmailsPerRun ?? 250}</b><span>Sending policy</span><b>{autoSend?.enabled ? 'Owner opt-in' : 'Approval required'}</b></div></div>
     </div>
