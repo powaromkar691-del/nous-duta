@@ -73,7 +73,8 @@ async function getEligibility(client: Awaited<ReturnType<typeof pool.connect>>, 
       [draft.thread_id]
     ),
     client.query<{ count: string }>(
-      "SELECT COUNT(*) AS count FROM proposed_drafts WHERE status='sent_automatically' AND sent_at >= NOW() - INTERVAL '24 hours'"
+      "SELECT COUNT(*) AS count FROM proposed_drafts WHERE (status='sent_automatically' AND sent_at >= NOW() - INTERVAL '24 hours')
+          OR (status='send_failed' AND updated_at >= NOW() - INTERVAL '24 hours')"
     )
   ]);
   const analysis = draft.encrypted_analysis
