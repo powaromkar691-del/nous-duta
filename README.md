@@ -11,7 +11,7 @@
     <img src="https://img.shields.io/badge/Node.js-24_LTS-43853d?logo=node.js&logoColor=white" alt="Node.js 24 LTS" />
     <img src="https://img.shields.io/badge/TypeScript-5.x-3178c6?logo=typescript&logoColor=white" alt="TypeScript" />
     <img src="https://img.shields.io/badge/mailbox-Gmail_only-ea4335?logo=gmail&logoColor=white" alt="Gmail only" />
-    <img src="https://img.shields.io/badge/policy-human_review_required-18243c" alt="Human review required" />
+    <img src="https://img.shields.io/badge/policy-owner_opt_in_auto_send-18243c" alt="Owner opt-in automatic replies" />
   </p>
   <p>
     <a href="#what-nousdūta-does">What it does</a> ·
@@ -39,6 +39,7 @@ NousDūta connects to one Gmail account, builds a working index of recent messag
 | Reply suggestions | Contextual proposals for inbound messages that appear to need a response |
 | Human review | Edit, approve or reject proposals in the dashboard |
 | Gmail Draft creation | An approved proposal is saved as a Gmail Draft |
+| Automatic replies | Optional owner opt-in; exact allowlist, selected categories, 95% confidence and daily cap |
 | Delivery failures | Common bounce notifications are flagged for attention |
 | Retry handling | Exponential retry schedule and dead-letter state for repeated analysis failures |
 | Privacy controls | Explicit AI-processing consent, export, consent revocation and local data deletion |
@@ -81,6 +82,8 @@ flowchart LR
     DB --> D
     D -->|Explicit approval| A
     A -->|Create Gmail Draft after approval| G
+    D -->|Owner opt-in policy settings| A
+    W -->|Send only if every policy check passes| G
     W -->|Owner-opt-in policy gate only| G
 ```
 
