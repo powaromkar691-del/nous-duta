@@ -86,12 +86,12 @@ function useDialogAccessibility(onCancel: () => void, busy: boolean) {
       const elements = focusable();
       if (!elements.length) {
         event.preventDefault();
-        dialog.focus();
+        dialog?.focus();
         return;
       }
       const firstElement = elements[0]!;
       const lastElement = elements[elements.length - 1]!;
-      if (event.shiftKey && (document.activeElement === firstElement || !dialog.contains(document.activeElement))) {
+      if (event.shiftKey && (document.activeElement === firstElement || !dialog?.contains(document.activeElement))) {
         event.preventDefault();
         lastElement.focus();
       } else if (!event.shiftKey && (document.activeElement === lastElement || !dialog.contains(document.activeElement))) {
