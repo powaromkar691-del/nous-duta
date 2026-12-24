@@ -11,7 +11,8 @@
     "worker": "node dist/worker.js",
     "db:migrate": "tsx src/migrate.ts",
     "test": "vitest run",
-    "db:rotate-key": "node dist/rotate-encryption-key.js"
+    "db:rotate-key": "node dist/rotate-encryption-key.js",
+    "test:live": "node ../../scripts/run-live-gmail-tests.mjs"
   },
   "dependencies": {
     "connect-pg-simple": "^10.0.0",

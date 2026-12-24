@@ -485,3 +485,50 @@ button, a, input, textarea { -webkit-tap-highlight-color: transparent; }
 
 .detail-load-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 13px; padding: 12px 14px; border: 1px solid rgba(255,133,140,.18); border-radius: 9px; color: #ffb6ba; background: rgba(255,100,110,.055); font-size: 10px; line-height: 1.55; }
 .detail-load-error .text-link { color: #c5baff; text-decoration: underline; text-underline-offset: 3px; }
+
+
+/* Explicit filters and operator retry queue. */
+.email-filter-row {
+  display: flex;
+  align-items: end;
+  gap: 10px;
+  margin: 10px 0 13px;
+}
+.filter-field {
+  display: grid;
+  gap: 5px;
+  color: #9eacc2;
+  font-size: 9px;
+  font-weight: 650;
+}
+.filter-field select {
+  min-width: 145px;
+  min-height: 38px;
+  padding: 7px 28px 7px 10px;
+  border: 1px solid rgba(164,184,220,.16);
+  border-radius: 8px;
+  color: #e5ebf7;
+  background: #111b2d;
+  font: inherit;
+}
+.filter-reset { margin: 0 0 9px auto; }
+.retry-queue { padding: 5px 16px; }
+.retry-queue-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 13px 0;
+  border-bottom: 1px solid rgba(164,184,220,.09);
+}
+.retry-queue-row:last-child { border-bottom: 0; }
+.retry-queue-row > div { display: grid; gap: 4px; min-width: 0; }
+.retry-queue-row strong { color: #e5ebf7; font-size: 11px; overflow-wrap: anywhere; }
+.retry-queue-row span, .retry-queue-row small { color: #8998b0; font-size: 9px; line-height: 1.5; overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .email-filter-row { align-items: stretch; flex-direction: column; }
+  .filter-field select { width: 100%; }
+  .filter-reset { margin: 3px 0 0; align-self: flex-start; }
+  .retry-queue-row { align-items: stretch; flex-direction: column; }
+  .retry-queue-row .button { width: 100%; }
+}

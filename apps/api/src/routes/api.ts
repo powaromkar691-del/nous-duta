@@ -4,6 +4,7 @@ import { env } from '../config.js';
 import { pool, query } from '../db.js';
 import { flushOAuthTokenWrites, getConnectionSummary, getGmailClient } from '../gmail.js';
 import { makeReplyRaw } from '../gmail-content.js';
+import { isLatestInboundMessage } from '../draft-approval-policy.js';
 import { decrypt, encrypt } from '../security.js';
 import { requireAuth } from '../middleware/auth.js';
 import { runAgent } from '../services/agent.js';
@@ -228,16 +229,8 @@ apiRouter.post('/drafts/:id/approve', async (req, res) => {
       metadataHeaders: ['From', 'Date', 'Subject']
     });
     const liveMessages = liveThread.data.messages ?? [];
-    const latestLiveMessage = [...liveMessages].sort(
-      (a, b) => Number(b.internalDate ?? 0) - Number(a.internalDate ?? 0)
-    )[0];
 
-    if (
-      !latestLiveMessage ||
-      latestLiveMessage.id !== draft.original_message_id ||
-      latestLiveMessage.labelIds?.includes('SENT') ||
-      latestLiveMessage.labelIds?.includes('DRAFT')
-    ) {
+    if (!isLatestInboundMessage(liveMessages, draft.original_message_id)) {
       await client.query("UPDATE proposed_drafts SET status='superseded',updated_at=NOW() WHERE id=$1 AND status='creating'", [draft.id]);
       await client.query('COMMIT');
       transactionOpen = false;

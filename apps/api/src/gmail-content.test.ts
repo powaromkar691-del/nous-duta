@@ -24,6 +24,46 @@ describe('Gmail content helpers', () => {
     })).toBe('Message body');
   });
 
+  it('walks nested multipart/alternative and prefers plain text over HTML', () => {
+    const plain = Buffer.from('Plain text wins').toString('base64url');
+    const html = Buffer.from('<p>HTML fallback</p>').toString('base64url');
+    expect(extractBody({
+      mimeType: 'multipart/mixed',
+      parts: [{
+        mimeType: 'multipart/alternative',
+        parts: [
+          { mimeType: 'text/html', body: { data: html } },
+          { mimeType: 'text/plain', body: { data: plain } }
+        ]
+      }]
+    })).toBe('Plain text wins');
+  });
+
+  it('uses sanitised HTML when a nested message has no plain-text part', () => {
+    const html = Buffer.from('<style>.hidden{display:none}</style><p>Hello &amp; welcome</p><script>ignore()</script><div>Next line<br>Second line</div>').toString('base64url');
+    expect(extractBody({
+      mimeType: 'multipart/related',
+      parts: [{
+        mimeType: 'multipart/alternative',
+        parts: [{ mimeType: 'text/html', body: { data: html } }]
+      }]
+    })).toBe('Hello & welcome\n Next line\nSecond line');
+  });
+
+  it('ignores inline and regular attachment parts even inside nested multiparts', () => {
+    const body = Buffer.from('Visible message text').toString('base64url');
+    const inline = Buffer.from('image metadata that is not body text').toString('base64url');
+    const attached = Buffer.from('attached notes that are not body text').toString('base64url');
+    expect(extractBody({
+      mimeType: 'multipart/related',
+      parts: [
+        { mimeType: 'text/plain', body: { data: body } },
+        { mimeType: 'text/plain', filename: 'inline-image.txt', headers: [{ name: 'Content-Disposition', value: 'inline' }], body: { data: inline } },
+        { mimeType: 'text/plain', headers: [{ name: 'Content-Disposition', value: 'attachment; filename="notes.txt"' }], body: { data: attached } }
+      ]
+    })).toBe('Visible message text');
+  });
+
   it('parses sender display name and email address', () => {
     expect(parseAddress('Omkar Powar <omkar@example.com>')).toEqual({ name: 'Omkar Powar', email: 'omkar@example.com' });
   });
@@ -49,4 +89,39 @@ describe('Gmail content helpers', () => {
     const encodedBody = (bodyPart ?? '').replace(/\r\n/g, '');
     expect(Buffer.from(encodedBody, 'base64').toString('utf8')).toBe('Thanks. नमस्ते');
   });
+  it('returns an empty body for absent branches and malformed base64url data', () => {
+    expect(decodeBase64Url(undefined)).toBe('');
+    expect(decodeBase64Url('%%%not-base64%%%')).toBe('');
+    expect(decodeBase64Url('A')).toBe('');
+    expect(extractBody(undefined)).toBe('');
+    expect(extractBody({ mimeType: 'multipart/mixed', parts: [{}, { mimeType: 'multipart/alternative', parts: [] }] })).toBe('');
+    expect(extractBody({ mimeType: 'text/plain', body: { data: '%%%bad%%%' } })).toBe('');
+  });
+
+  it('decodes quoted-printable UTF-8 bodies and soft line breaks', () => {
+    const quotedPrintable = Buffer.from('Caf=C3=A9=20and=20tea=\r\nwith=20a=20soft=20break').toString('base64url');
+    expect(extractBody({
+      mimeType: 'text/plain',
+      headers: [{ name: 'Content-Transfer-Encoding', value: 'quoted-printable' }],
+      body: { data: quotedPrintable }
+    })).toBe('Café and teawith a soft break');
+  });
+
+  it('excludes RFC 2231 filename* attachments even when disposition is inline', () => {
+    const visible = Buffer.from('Visible body').toString('base64url');
+    const attachment = Buffer.from('Do not include this filename* payload').toString('base64url');
+    expect(extractBody({
+      mimeType: 'multipart/related',
+      parts: [
+        { mimeType: 'text/plain', body: { data: visible } },
+        { mimeType: 'text/plain', headers: [{ name: 'Content-Disposition', value: "inline; filename*=UTF-8''notes%20copy.txt" }], body: { data: attachment } }
+      ]
+    })).toBe('Visible body');
+  });
+
+  it('sanitises incomplete HTML and decodes named and numeric entities', () => {
+    const html = Buffer.from('<p>Launch &copy; &#x1F680; &mdash; &bogus;</p><script>not visible').toString('base64url');
+    expect(extractBody({ mimeType: 'text/html', body: { data: html } })).toBe('Launch © 🚀 — &bogus;');
+  });
+
 });

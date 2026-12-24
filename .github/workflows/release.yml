@@ -1,0 +1,153 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing SemVer tag to verify and publish (for example v1.0.0)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  verify-and-release:
+    name: Verify and publish GitHub Release
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nousduta
+          POSTGRES_PASSWORD: test-password
+          POSTGRES_DB: nousduta_release_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U nousduta -d nousduta_release_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://nousduta:test-password@localhost:5432/nousduta_release_test
+    steps:
+      - name: Check out selected release tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Verify tag, package version and changelog
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Release tag must use vMAJOR.MINOR.PATCH format" >&2
+            exit 1
+          fi
+          version="$(node -p "require('./package.json').version")"
+          tag="${RELEASE_TAG#v}"
+          if [[ "$tag" != "$version" ]]; then
+            echo "Tag v$tag does not match package.json version $version" >&2
+            exit 1
+          fi
+          lock_version="$(node -p "require('./package-lock.json').version")"
+          if [[ "$lock_version" != "$version" ]]; then
+            echo "package-lock.json version $lock_version does not match $version" >&2
+            exit 1
+          fi
+          if ! grep -Fq "## [$version] - " CHANGELOG.md; then
+            echo "CHANGELOG.md must contain a dated heading: ## [$version] - YYYY-MM-DD" >&2
+            exit 1
+          fi
+
+      - name: Install locked dependencies
+        run: npm ci --include=dev
+
+      - name: Audit dependencies
+        run: npm audit --audit-level=high
+
+      - name: Run type checks, unit tests and production builds
+        run: npm run check
+
+      - name: Apply database migrations
+        run: npm run db:migrate -w @nousduta/api
+
+      - name: Verify required database schema
+        run: |
+          node --input-type=module <<'NODE'
+          import pg from 'pg';
+          const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+          await client.connect();
+          try {
+            const result = await client.query("SELECT name FROM schema_migrations ORDER BY name");
+            const expected = [
+              '001_init.sql',
+              '002_reliability_and_consent.sql',
+              '003_operational_indexes.sql',
+              '004_analysis_retry_queue.sql',
+              '005_optional_auto_send.sql'
+            ];
+            const actual = new Set(result.rows.map((row) => row.name));
+            for (const migration of expected) {
+              if (!actual.has(migration)) throw new Error('Missing migration: ' + migration);
+            }
+            const tables = await client.query(
+              "SELECT table_name FROM information_schema.tables WHERE table_schema='public'"
+            );
+            const present = new Set(tables.rows.map((row) => row.table_name));
+            for (const table of [
+              'oauth_connections',
+              'emails',
+              'proposed_drafts',
+              'agent_runs',
+              'audit_logs',
+              'ai_processing_consents',
+              'sending_automation_settings'
+            ]) {
+              if (!present.has(table)) throw new Error('Missing table: ' + table);
+            }
+            console.log('All five migrations and required tables verified.');
+          } finally {
+            await client.end();
+          }
+          NODE
+
+      - name: Build API utility for encryption rehearsal
+        run: npm run build -w @nousduta/api
+
+      - name: Generate disposable encryption keys
+        run: |
+          echo "TOKEN_ENCRYPTION_KEY=$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64'))")" >> "$GITHUB_ENV"
+          echo "TOKEN_ENCRYPTION_KEY_NEXT=$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64'))")" >> "$GITHUB_ENV"
+
+      - name: Disposable key-rotation and backup-restore rehearsal
+        run: node scripts/ci-maintenance-rehearsal.mjs
+
+      - name: Install pinned Playwright test runner
+        run: npm install --no-save --package-lock=false @playwright/test@1.56.0
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run mocked browser smoke tests
+        run: npx playwright test
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: gh release create "$RELEASE_TAG" --verify-tag --generate-notes --title "$RELEASE_TAG"

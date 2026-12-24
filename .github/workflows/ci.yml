@@ -99,3 +99,34 @@ jobs:
           console.log('PostgreSQL migrations, automatic-send settings and send tracking verified.');
           await client.end();
           NODE
+
+      - name: Build API utility for encryption rehearsal
+        run: npm run build -w @nousduta/api
+      - name: Generate disposable encryption keys
+        run: |
+          echo "TOKEN_ENCRYPTION_KEY=$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64'))")" >> "$GITHUB_ENV"
+          echo "TOKEN_ENCRYPTION_KEY_NEXT=$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64'))")" >> "$GITHUB_ENV"
+      - name: Disposable key-rotation and backup-restore rehearsal
+        run: node scripts/ci-maintenance-rehearsal.mjs
+
+  browser-smoke:
+    name: Browser smoke tests (mocked provider API)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Install locked application dependencies
+        run: npm ci --include=dev
+      - name: Install pinned Playwright test runner without changing the application lockfile
+        run: npm install --no-save --package-lock=false @playwright/test@1.56.0
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Build the web application
+        run: npm run build -w @nousduta/web
+      - name: Run browser smoke tests
+        run: npx playwright test

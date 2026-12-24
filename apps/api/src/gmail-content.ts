@@ -1,31 +1,74 @@
 import type { gmail_v1 } from 'googleapis';
 
 export function decodeBase64Url(value?: string): string {
-  if (!value) return '';
-  const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
-  return Buffer.from(normalized, 'base64').toString('utf8');
+  if (!value || typeof value !== 'string') return '';
+  const normalized = value.trim().replace(/-/g, '+').replace(/_/g, '/');
+  const unpadded = normalized.replace(/=+$/, '');
+  const padding = normalized.slice(unpadded.length);
+  if (!/^[A-Za-z0-9+/]*$/.test(unpadded) || unpadded.length % 4 === 1 ||
+      padding.length > 2 || (padding.length > 0 && normalized.length % 4 !== 0)) return '';
+  return Buffer.from(unpadded, 'base64').toString('utf8');
+}
+
+function decodeQuotedPrintable(value: string): string {
+  const input = Buffer.from(value, 'latin1');
+  const output: number[] = [];
+  for (let index = 0; index < input.length; index += 1) {
+    const current = input[index]!;
+    if (current === 0x3d && (input[index + 1] === 0x0a || (input[index + 1] === 0x0d && input[index + 2] === 0x0a))) {
+      index += input[index + 1] === 0x0d ? 2 : 1;
+      continue;
+    }
+    if (current === 0x3d && index + 2 < input.length) {
+      const hex = String.fromCharCode(input[index + 1]!, input[index + 2]!);
+      if (/^[0-9a-f]{2}$/i.test(hex)) {
+        output.push(Number.parseInt(hex, 16));
+        index += 2;
+        continue;
+      }
+    }
+    output.push(current);
+  }
+  return Buffer.from(output).toString('utf8');
+}
+
+function decodeHtmlEntities(value: string): string {
+  const named: Record<string, string> = {
+    amp: '&', apos: "'", copy: '©', gt: '>', hellip: '…', lt: '<',
+    mdash: '—', nbsp: ' ', ndash: '–', quot: '"', reg: '®', trade: '™'
+  };
+  return value.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]+);/gi, (entity, token: string) => {
+    if (token[0] === '#') {
+      const hex = token[1]?.toLowerCase() === 'x';
+      const codePoint = Number.parseInt(token.slice(hex ? 2 : 1), hex ? 16 : 10);
+      if (Number.isInteger(codePoint) && codePoint > 0 && codePoint <= 0x10ffff && !(codePoint >= 0xd800 && codePoint <= 0xdfff)) {
+        return String.fromCodePoint(codePoint);
+      }
+      return entity;
+    }
+    return named[token.toLowerCase()] ?? entity;
+  });
 }
 
 function stripHtml(html: string): string {
-  return html
-    .replace(/<\s*(script|style)[^>]*>[\s\S]*?<\/\s*\1\s*>/gi, ' ')
-    .replace(/<\s*br\s*\/?>/gi, '\n')
-    .replace(/<\s*\/\s*(p|div|li|tr|h[1-6])\s*>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
+  return decodeHtmlEntities(html
+    .replace(/<\s*(script|style)\b[^>]*>[\s\S]*?(?:<\s*\/\s*\1\s*>|$)/gi, ' ')
+    .replace(/<\s*br\b[^>]*\/?\s*>/gi, '\n')
+    .replace(/<\s*\/(?:p|div|li|tr|h[1-6])\s*>/gi, '\n')
+    .replace(/<[^>]*>/g, ' ')
     .replace(/[ \t]+/g, ' ')
     .replace(/\n\s*\n\s*\n/g, '\n\n')
-    .trim();
+  ).trim();
 }
 
 function isAttachmentPart(part: gmail_v1.Schema$MessagePart): boolean {
-  const disposition = part.headers?.find((header) => header.name?.toLowerCase() === 'content-disposition')?.value ?? '';
-  return Boolean(part.filename) || /\battachment\b/i.test(disposition);
+  const disposition = part.headers
+    ?.filter((header) => header.name?.toLowerCase() === 'content-disposition')
+    .map((header) => header.value ?? '')
+    .join('; ') ?? '';
+  return Boolean(part.filename?.trim()) ||
+    /^\s*attachment(?:\s*;|\s*$)/i.test(disposition) ||
+    /\bfilename\*?\s*=/i.test(disposition);
 }
 
 function collectParts(
@@ -34,9 +77,15 @@ function collectParts(
 ) {
   if (!payload || isAttachmentPart(payload)) return output;
   if (payload.body?.data) {
-    const decoded = decodeBase64Url(payload.body.data);
-    if (payload.mimeType === 'text/plain') output.plain.push(decoded);
-    if (payload.mimeType === 'text/html') output.html.push(decoded);
+    const decodedBase64 = decodeBase64Url(payload.body.data);
+    const transferEncoding = payload.headers
+      ?.find((header) => header.name?.toLowerCase() === 'content-transfer-encoding')
+      ?.value?.trim().toLowerCase();
+    const decoded = transferEncoding === 'quoted-printable'
+      ? decodeQuotedPrintable(decodedBase64)
+      : decodedBase64;
+    if (payload.mimeType === 'text/plain' && decoded) output.plain.push(decoded);
+    if (payload.mimeType === 'text/html' && decoded) output.html.push(decoded);
   }
   for (const part of payload.parts ?? []) collectParts(part, output);
   return output;

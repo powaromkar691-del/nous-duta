@@ -49,6 +49,7 @@ All notable project changes are recorded here.
 - Reworked the README for developers who want to fork, run, self-host or contribute.
 
 ### Verification status
-- The hardening branch's CI has passed dependency installation, strict npm audit, backend/frontend type-checking, 20 unit tests, production builds, and all four SQL migrations against PostgreSQL 16.
+- The historical hardening-branch CI record covered dependency installation, strict npm audit, backend/frontend type-checking, 20 unit tests, production builds, and four SQL migrations against PostgreSQL 16.
+- The current GitHub Actions CI workflow is configured to apply and verify all five SQL migrations against PostgreSQL 16.
 - CodeQL is enabled and runs independently. The optional Scorecard workflow was removed after its container registry required an external billing-enabled project.
 - Live Gmail OAuth, OpenAI calls, Render database/cron deployment, backups and restore still require environment-backed validation before calling a deployed service production-verified.
