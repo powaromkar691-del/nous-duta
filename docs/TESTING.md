@@ -33,6 +33,7 @@ Never use a production database or a personal mailbox for automated tests.
 | Encryption | AES-256-GCM envelope round-trip, nonce uniqueness and invalid-ciphertext/key handling |
 | Gmail content | MIME body extraction, empty/missing multipart branches, malformed Base64URL, nested multipart parsing, HTML sanitisation/entities, attachment exclusion including RFC 2231 filenames, quoted-printable decoding, address parsing, bounce handling and reply construction |
 | Gmail sync | Multi-page History API cursor handling, changed-ID deduplication, deleted-message removal, initial scan pagination, expired-history full-sync recovery, and 429/500/503 provider-error propagation without cursor reset |
+| Draft approval safety | Rejects a changed live Gmail thread when a newer message exists or the latest message is SENT/DRAFT; only the exact latest inbound original can be approved |
 | OAuth persistence | Existing refresh-token preservation on same-mailbox reconnect, no token carry-over when mailbox identity changes, and requested-scope contract |
 | Database schema and recovery | GitHub Actions applies all five SQL migrations, checks required tables/columns, rehearses key rotation with disposable keys and verifies `pg_dump`/`pg_restore` against a second ephemeral PostgreSQL 16 database |
 | Browser and accessibility | Mocked Chromium coverage for email search/category/priority filters, pagination, detail failures, analysis retries, automatic-reply validation, consent revocation, landmarks, modal focus/Escape handling, reduced motion and mobile keyboard navigation |
