@@ -57,6 +57,59 @@ function Button({ children, onClick, variant = 'primary', disabled = false, clas
   return <button type="button" className={`button button-${variant} ${className}`} disabled={disabled} onClick={onClick} title={title}>{children}</button>;
 }
 
+function useDialogAccessibility(onCancel: () => void, busy: boolean) {
+  const dialogRef = useRef<HTMLElement | null>(null);
+  const cancelRef = useRef(onCancel);
+  const busyRef = useRef(busy);
+  cancelRef.current = onCancel;
+  busyRef.current = busy;
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusable = () => Array.from(dialog.querySelectorAll<HTMLElement>(
+      'a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])'
+    )).filter((element) => element.getClientRects().length > 0);
+    const first = focusable()[0];
+    (first ?? dialog).focus();
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        if (!busyRef.current) {
+          event.preventDefault();
+          cancelRef.current();
+        }
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const elements = focusable();
+      if (!elements.length) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+      const firstElement = elements[0]!;
+      const lastElement = elements[elements.length - 1]!;
+      if (event.shiftKey && (document.activeElement === firstElement || !dialog.contains(document.activeElement))) {
+        event.preventDefault();
+        lastElement.focus();
+      } else if (!event.shiftKey && (document.activeElement === lastElement || !dialog.contains(document.activeElement))) {
+        event.preventDefault();
+        firstElement.focus();
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      if (previousFocus?.isConnected) previousFocus.focus();
+    };
+  }, []);
+
+  return dialogRef;
+}
+
 export default function App() {
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [gmail, setGmail] = useState<Dashboard['connection']>(null);
@@ -409,7 +462,7 @@ export default function App() {
       {view === 'overview' && <DashboardView dashboard={dashboard} onNavigate={setView} onRefresh={refresh} onRun={runNow} busy={busy} autoSendEnabled={Boolean(settings?.autoSend.enabled)} canRun={Boolean(connected && settings?.aiProcessingConsent)} initialSyncDays={settings?.initialSyncDays ?? 90} />}
       {view === 'emails' && <EmailsView emails={filteredEmails} loadedCount={emails.length} totalCount={dashboard?.stats.total ?? emails.length} hasMore={hasMoreEmails} loadingMore={loadingMoreEmails} onLoadMore={loadMoreEmails} search={search} setSearch={setSearch} onRetryAnalysis={retryEmailAnalysis} busy={busy} />}
       {view === 'drafts' && <DraftsView drafts={drafts} onApprove={approveDraft} onReject={rejectDraft} onSave={saveDraft} onReconcileSend={reconcileAutoSend} busy={busy} autoSendEnabled={Boolean(settings?.autoSend.enabled)} />}
-      {view === 'activity' && <ActivityView runs={runs} activity={activity} />}
+      {view === 'activity' && <ActivityView runs={runs} activity={activity} failedEmails={emails.filter((email) => email.analysis_state === 'failed')} onRetryAnalysis={retryEmailAnalysis} busy={busy} />}
       {view === 'settings' && <SettingsView settings={settings} onConnect={openGmailConsent} onRevokeConsent={revokeAiConsent} onExportData={exportPersonalData} onDeleteData={openDeleteData} onRun={runNow} onRefresh={refresh} onSaveAutoSend={saveAutoSend} busy={busy} />}
 
       <footer className="footer"><span>NousDūta · Private email intelligence</span><span><ShieldCheck size={13} /> {settings?.autoSend.enabled ? 'Owner-authorized auto-replies enabled' : 'Automatic sending is off by default'}</span></footer>
@@ -486,6 +539,20 @@ function EmailsView({ emails, loadedCount, totalCount, hasMore, loadingMore, onL
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState('');
   const [detailRequestKey, setDetailRequestKey] = useState(0);
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [priorityFilter, setPriorityFilter] = useState('all');
+  const categories = useMemo(() => [...new Set(emails.map((email) => email.category).filter((value): value is string => Boolean(value)))].sort(), [emails]);
+  const priorities = useMemo(() => [...new Set(emails.map((email) => email.priority).filter((value): value is string => Boolean(value)))].sort(), [emails]);
+  const visibleEmails = useMemo(() => {
+    const query = search.toLowerCase().trim();
+    return emails.filter((email) => {
+      const matchesSearch = !query || [email.subject, email.from_name, email.from_email, email.snippet, email.analysis?.summary, email.category, email.priority]
+        .filter(Boolean).join(' ').toLowerCase().includes(query);
+      const matchesCategory = categoryFilter === 'all' || email.category === categoryFilter;
+      const matchesPriority = priorityFilter === 'all' || email.priority === priorityFilter;
+      return matchesSearch && matchesCategory && matchesPriority;
+    });
+  }, [emails, search, categoryFilter, priorityFilter]);
   useEffect(() => {
     if (!selected) { setSelectedDetail(null); setDetailLoading(false); setDetailError(''); return; }
     let active = true;
@@ -502,14 +569,29 @@ function EmailsView({ emails, loadedCount, totalCount, hasMore, loadingMore, onL
     if (selected && !emails.some((email) => email.gmail_message_id === selected)) setSelected(null);
   }, [emails, selected]);
   const selectedEmail = selectedDetail?.gmail_message_id === selected ? selectedDetail : emails.find((email) => email.gmail_message_id === selected);
-  return <section className="page-content"><div className="page-heading"><div><div className="eyebrow">MAILBOX INTELLIGENCE</div><h1>Email intelligence<span className="heading-period">.</span></h1><p>Prioritised conversations, summaries and next actions.</p></div><div className="result-count">{emails.length.toLocaleString('en-IN')} shown · {loadedCount.toLocaleString('en-IN')} loaded · {totalCount.toLocaleString('en-IN')} total</div></div>
+  return <section className="page-content"><div className="page-heading"><div><div className="eyebrow">MAILBOX INTELLIGENCE</div><h1>Email intelligence<span className="heading-period">.</span></h1><p>Prioritised conversations, summaries and next actions.</p></div><div className="result-count" aria-live="polite">{visibleEmails.length.toLocaleString('en-IN')} matching · {loadedCount.toLocaleString('en-IN')} loaded · {totalCount.toLocaleString('en-IN')} total</div></div>
     <div className="toolbar"><div className="search-field"><Search size={16} aria-hidden="true" /><input aria-label="Search indexed emails" type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search sender, subject, summary or category..." /></div><Badge tone="blue">Read and analyse only</Badge></div>
+    <div className="email-filter-row" aria-label="Email filters">
+      <label className="filter-field">Category
+        <select aria-label="Filter emails by category" value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
+          <option value="all">All categories</option>
+          {categories.map((category) => <option key={category} value={category}>{category[0]!.toUpperCase() + category.slice(1)}</option>)}
+        </select>
+      </label>
+      <label className="filter-field">Priority
+        <select aria-label="Filter emails by priority" value={priorityFilter} onChange={(event) => setPriorityFilter(event.target.value)}>
+          <option value="all">All priorities</option>
+          {priorities.map((priority) => <option key={priority} value={priority}>{priority[0]!.toUpperCase() + priority.slice(1)}</option>)}
+        </select>
+      </label>
+      <button type="button" className="text-link filter-reset" onClick={() => { setCategoryFilter('all'); setPriorityFilter('all'); setSearch(''); }}>Clear filters</button>
+    </div>
     <div className="panel email-browser"><div className="list-header"><span>CONVERSATION</span><span>CLASSIFICATION</span><span>RECEIVED</span></div>
-      {emails.length ? emails.map((email) => <button type="button" className={`browser-row ${selected === email.gmail_message_id ? 'selected' : ''}`} key={email.gmail_message_id} aria-expanded={selected === email.gmail_message_id} onClick={() => setSelected(selected === email.gmail_message_id ? null : email.gmail_message_id)}>
+      {visibleEmails.length ? visibleEmails.map((email) => <button type="button" className={`browser-row ${selected === email.gmail_message_id ? 'selected' : ''}`} key={email.gmail_message_id} aria-expanded={selected === email.gmail_message_id} onClick={() => setSelected(selected === email.gmail_message_id ? null : email.gmail_message_id)}>
         <div className="browser-sender"><div className="avatar">{initials(email.from_name || email.from_email)}</div><div><strong>{email.from_name || email.from_email || 'Unknown sender'}</strong><span>{email.subject}</span><small>{email.analysis?.summary || email.snippet || 'Not analysed yet'}</small></div></div>
         <div className="browser-class"><Badge>{email.category || 'pending'}</Badge><Badge tone={email.priority === 'urgent' ? 'red' : email.priority === 'high' ? 'orange' : 'neutral'}>{email.priority || 'unranked'}</Badge>{email.requires_reply && <Badge tone="blue">Reply needed</Badge>}{email.analysis_state === 'failed' && <Badge tone="red">Analysis failed</Badge>}{email.analysis_state === 'retrying' && <Badge tone="orange">Retry scheduled</Badge>}</div>
         <div className="browser-date">{formatDate(email.received_at)}</div>
-      </button>) : <EmptyState icon={Mail} title="No matching emails" detail={hasMore ? 'No matches in the messages loaded so far. Load older messages to expand your search.' : 'Try a different search or connect Gmail to synchronise your mailbox.'} />}
+      </button>) : <EmptyState icon={Mail} title="No matching emails" detail={hasMore ? 'No matches in the messages loaded so far. Load older messages to expand your search.' : 'Clear the search or filters, or connect Gmail to synchronise your mailbox.'} />}
       {hasMore && <div className="load-more-row"><div><strong>{search ? 'Search older messages' : 'Continue through your mailbox'}</strong><span>Search currently covers {loadedCount.toLocaleString('en-IN')} loaded messages.</span></div><Button variant="secondary" onClick={onLoadMore} disabled={loadingMore}>{loadingMore ? <LoaderCircle className="spin" size={15} /> : <ArrowDownRight size={15} />} {loadingMore ? 'Loading…' : 'Load older messages'}</Button></div>}
     </div>
     {selectedEmail && <div className="panel email-detail"><div className="panel-heading"><div><div className="eyebrow">MESSAGE DETAIL</div><h3>{selectedEmail.subject}</h3><p>From {selectedEmail.from_email || 'unknown sender'} · {formatDate(selectedEmail.received_at)}</p></div><button className="icon-button" type="button" aria-label="Close message details" onClick={() => setSelected(null)}><X size={17} /></button></div><div className="detail-summary"><strong>AI summary</strong><p>{selectedEmail.analysis?.summary || 'No summary available yet.'}</p></div>{detailError ? <div className="detail-load-error" role="alert">{detailError} <button type="button" onClick={() => setDetailRequestKey((current) => current + 1)} className="text-link">Retry</button></div> : <div className="detail-body" aria-live="polite">{detailLoading ? 'Loading message content…' : selectedEmail.body || selectedEmail.snippet || 'Message content unavailable.'}</div>}{selectedEmail.analysis_state === 'failed' && <div className="detail-actions"><strong>Analysis needs attention</strong><p>The message reached the retry limit after {selectedEmail.analysis_attempts ?? 0} attempts. You can put it back into the queue after checking the provider credentials or service limits.</p><Button variant="secondary" onClick={async () => { const retried = await onRetryAnalysis(selectedEmail.gmail_message_id); if (retried) setSelectedDetail((current) => current?.gmail_message_id === selectedEmail.gmail_message_id ? { ...current, analysis_state: 'pending', analysis_attempts: 0, last_analysis_error: null } : current); }} disabled={busy}>Retry analysis <RefreshCw size={15} /></Button></div>}{Boolean(selectedEmail.analysis?.actionItems?.length || selectedEmail.analysis?.deadlines?.length) && <div className="detail-actions">{Boolean(selectedEmail.analysis?.actionItems?.length) && <><strong>Action items</strong>{selectedEmail.analysis?.actionItems?.map((item, index) => <p key={`a-${index}`}><CheckCircle2 size={15} />{item}</p>)}</>}{Boolean(selectedEmail.analysis?.deadlines?.length) && <><strong className="deadline-heading">Explicit deadlines</strong>{selectedEmail.analysis?.deadlines?.map((item, index) => <p key={`d-${index}`}><Clock3 size={15} />{item.item} {item.date ? `— ${item.date}` : '— date not explicit'}</p>)}</>}</div>}</div>}
@@ -539,8 +621,23 @@ function DraftsView({ drafts, onApprove, onReject, onSave, onReconcileSend, busy
   </section>;
 }
 
-function ActivityView({ runs, activity }: { runs: Run[]; activity: ActivityItem[] }) {
+function ActivityView({ runs, activity, failedEmails, onRetryAnalysis, busy }: {
+  runs: Run[];
+  activity: ActivityItem[];
+  failedEmails: Email[];
+  onRetryAnalysis: (id: string) => Promise<boolean>;
+  busy: boolean;
+}) {
   return <section className="page-content"><div className="page-heading"><div><div className="eyebrow">OBSERVABILITY</div><h1>Agent activity<span className="heading-period">.</span></h1><p>Execution history and a traceable record of important agent actions.</p></div></div>
+    <div className="section-head"><div><h2>Analysis retry queue</h2><p>Messages that exhausted automatic attempts and need an operator retry.</p></div><Badge tone={failedEmails.length ? 'orange' : 'green'}>{failedEmails.length} failed</Badge></div>
+    {failedEmails.length ? <div className="panel retry-queue" role="region" aria-label="Failed email analysis retries">
+      {failedEmails.map((email) => <div className="retry-queue-row" key={email.gmail_message_id}>
+        <div><strong>{email.subject}</strong><span>{email.from_email || email.from_name || 'Unknown sender'} · {email.analysis_attempts ?? 0} attempts</span>
+          {email.last_analysis_error && <small>{email.last_analysis_error}</small>}
+        </div>
+        <Button variant="secondary" onClick={() => void onRetryAnalysis(email.gmail_message_id)} disabled={busy} title={`Retry analysis for ${email.subject}`}>Retry analysis <RefreshCw size={14} /></Button>
+      </div>)}
+    </div> : <div className="empty-inline" role="status">No failed analyses require a retry.</div>}
     <div className="section-head"><div><h2>Scheduled and manual runs</h2><p>Each run records what it processed and whether it completed.</p></div></div>
     <div className="panel activity-table"><div className="activity-header"><span>EXECUTION</span><span>STARTED</span><span>SYNCED</span><span>ANALYSED</span><span>DRAFTS</span><span>STATUS</span></div>
       {runs.length ? runs.map((run) => <div className="activity-row" key={run.id}><div><strong>{run.trigger_type === 'manual' ? 'Manual execution' : 'Daily scheduled run'}</strong><small>{run.id.slice(0, 8)}</small></div><span>{formatDate(run.started_at)}</span><span>{run.synced_count}</span><span>{run.analyzed_count}</span><span>{run.drafts_created}</span><Badge tone={run.status === 'succeeded' ? 'green' : run.status === 'failed' ? 'red' : 'neutral'}>{run.status}</Badge>{run.error_message && <div className="run-error">{run.error_message}</div>}</div>) : <EmptyState icon={Activity} title="No runs recorded" detail="The worker will write a run record every time the cloud schedule executes." />}
@@ -659,8 +756,9 @@ function SettingsView({ settings, onConnect, onRevokeConsent, onExportData, onDe
 function GmailConsentModal({ checked, busy, onCheckedChange, onCancel, onConfirm }: {
   checked: boolean; busy: boolean; onCheckedChange: (value: boolean) => void; onCancel: () => void; onConfirm: () => void;
 }) {
+  const dialogRef = useDialogAccessibility(onCancel, busy);
   return <div className="consent-backdrop" role="presentation">
-    <section className="consent-modal" role="dialog" aria-modal="true" aria-labelledby="consent-title" tabIndex={-1}>
+    <section ref={dialogRef} className="consent-modal" role="dialog" aria-modal="true" aria-labelledby="consent-title" tabIndex={-1}>
       <div className="consent-icon"><ShieldCheck size={23} /></div>
       <div className="eyebrow">BEFORE CONNECTING GMAIL</div>
       <h2 id="consent-title">Your email stays yours. Here is what processing means.</h2>
@@ -695,8 +793,9 @@ function DeleteDataModal({ confirmation, password, busy, error, onConfirmationCh
   onConfirm: () => void;
 }) {
   const canDelete = confirmation === 'DELETE_MY_DATA' && password.length > 0 && !busy;
+  const dialogRef = useDialogAccessibility(onCancel, busy);
   return <div className="consent-backdrop" role="presentation">
-    <section className="consent-modal" role="dialog" aria-modal="true" aria-labelledby="delete-data-title" tabIndex={-1}>
+    <section ref={dialogRef} className="consent-modal" role="dialog" aria-modal="true" aria-labelledby="delete-data-title" tabIndex={-1}>
       <div className="consent-icon"><Trash2 size={23} /></div>
       <div className="eyebrow">PERMANENT ACCOUNT DATA REMOVAL</div>
       <h2 id="delete-data-title">Delete the data NousDūta stores.</h2>
