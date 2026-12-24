@@ -45,7 +45,7 @@ Never use a production database or a personal mailbox for automated tests.
 The following are not implied by the current unit tests or migration job:
 
 - Live-provider browser end-to-end testing against Google OAuth and Gmail still requires dedicated credentials; the repository includes mocked browser smoke tests for login, consent, draft approval, export, deletion safeguards and mobile navigation.
-- Live Gmail API integration tests against a dedicated synthetic test mailbox, including OAuth authorization, refresh-token refresh, revocation and real provider quota/error handling.
+- Live Gmail API integration against a dedicated synthetic test mailbox: the opt-in harness and a manual GitHub Actions workflow are included. A provider-backed run still requires the dedicated mailbox and separate OAuth project/client secrets described below.
 - End-to-end OAuth authorization, reconnect and revocation checks using a dedicated Google Cloud OAuth project.
 - End-to-end checks of automatic-reply enforcement, Gmail delivery, ambiguous-send reconciliation and concurrency.
 - OpenAI Structured Outputs, refusal, provider-timeout, rate-limit and model-availability tests using a separately billed API project.
@@ -114,6 +114,32 @@ The runner applies migrations only to the explicitly supplied test database. Kee
 
 This is a live provider test harness, not evidence of a completed live-provider acceptance run. It does not automate Google's interactive consent screen, prove restricted-scope verification approval, validate OpenAI, or replace a full hosted OAuth callback acceptance test. History pagination, cursor expiry and 429/500/503 error handling remain deterministically covered by mocked unit tests because those conditions should not be forced against a live mailbox.
 
+## Running the dedicated live Gmail workflow
+
+The repository includes a manual workflow named **Live Gmail integration**. It uses a fresh PostgreSQL 16 service container for each run, so no hosted or persistent database credential is needed. The workflow exists on the PR branch and becomes dispatchable from **Actions** after PR #10 is merged into the repository's default branch; GitHub only exposes `workflow_dispatch` for workflows present on the default branch.
+
+Before dispatching it:
+
+1. Create a dedicated Gmail test account containing only synthetic test data.
+2. Create a separate Google Cloud project and OAuth client for this test account. Do not use the project's normal production OAuth client.
+3. Configure the OAuth consent screen for testing and add only the dedicated test account as a test user. Enable the Gmail API. The OAuth grant must include exactly the application's requested scopes: `https://www.googleapis.com/auth/gmail.readonly` and `https://www.googleapis.com/auth/gmail.compose`.
+4. Create the refresh token using that dedicated account and OAuth client. The configured redirect URI must be registered on that OAuth client and must match the redirect URI saved below.
+5. In GitHub, open **Settings → Environments** and create an environment named `gmail-live-test`. Add these environment secrets (never commit them or paste them into a chat):
+
+| Environment secret | Value |
+|---|---|
+| `GMAIL_TEST_ACCOUNT_EMAIL` | Dedicated synthetic Gmail account address |
+| `GMAIL_TEST_PROJECT_ID` | Separate Google Cloud project ID |
+| `GMAIL_TEST_CLIENT_ID` | OAuth client ID from that project |
+| `GMAIL_TEST_CLIENT_SECRET` | OAuth client secret from that project |
+| `GMAIL_TEST_REDIRECT_URI` | Exact registered redirect URI used for the OAuth client |
+| `GMAIL_TEST_REFRESH_TOKEN` | Refresh token granted to the dedicated test account |
+
+Then open **Actions → Live Gmail integration → Run workflow**, select the branch containing the workflow (after merge, the default branch), and tick the explicit confirmation that the target is a dedicated test account/project. The job refuses to run without the six environment secrets. It starts a temporary `nousduta_test` PostgreSQL database, applies migrations and invokes `npm run test:gmail:live`. The privacy-safe `gmail-live-report.json` is uploaded as a short-lived workflow artifact even when the test fails.
+
+The live suite verifies account identity before creating any Gmail data, refresh-token persistence, the OAuth URL/scope contract, creation of two uniquely labelled synthetic Gmail Drafts, History API sync, deletion-event sync and cleanup. It does not send messages, invoke OpenAI or connect to Render. It attempts to revoke the dedicated test refresh token during cleanup after account identity is verified, so obtain a fresh token before another run.
+
+**Important:** a successful run validates this test account and OAuth client only. It does not constitute Google's production OAuth restricted-scope verification or prove that an interactive hosted OAuth callback works for general users. The test account should remain separate and disposable.
 ## Disposable database recovery rehearsal
 
 The CI migration job also builds the API utility and runs `scripts/ci-maintenance-rehearsal.mjs` against its ephemeral PostgreSQL 16 service. The rehearsal creates synthetic encrypted OAuth, message, analysis and draft rows; runs the real database key-rotation command with two throwaway 32-byte keys; verifies that the new key decrypts every row and the old key no longer does; then runs `pg_dump`/`pg_restore` into a second disposable database and verifies the restored ciphertext still decrypts. This is a repeatable CI recovery test, not evidence that a hosted production backup has been restored.

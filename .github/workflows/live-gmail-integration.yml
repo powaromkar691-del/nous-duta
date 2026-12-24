@@ -1,0 +1,94 @@
+name: Live Gmail integration
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_dedicated_test_environment:
+        description: Confirm this run uses a dedicated synthetic Gmail account and a separate test OAuth project (never a personal or production mailbox).
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-gmail-\${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  live-gmail:
+    name: Dedicated Gmail API integration
+    if: \${{ inputs.confirm_dedicated_test_environment }}
+    environment:
+      name: gmail-live-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nousduta
+          POSTGRES_PASSWORD: ephemeral-test-only
+          POSTGRES_DB: nousduta_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U nousduta -d nousduta_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      NODE_ENV: test
+      GMAIL_LIVE_TESTS: "1"
+      GMAIL_TEST_DEDICATED_ACCOUNT: "YES"
+      GMAIL_TEST_DEDICATED_PROJECT: "YES"
+      GMAIL_TEST_ACCOUNT_EMAIL: \${{ secrets.GMAIL_TEST_ACCOUNT_EMAIL }}
+      GMAIL_TEST_PROJECT_ID: \${{ secrets.GMAIL_TEST_PROJECT_ID }}
+      GMAIL_TEST_CLIENT_ID: \${{ secrets.GMAIL_TEST_CLIENT_ID }}
+      GMAIL_TEST_CLIENT_SECRET: \${{ secrets.GMAIL_TEST_CLIENT_SECRET }}
+      GMAIL_TEST_REDIRECT_URI: \${{ secrets.GMAIL_TEST_REDIRECT_URI }}
+      GMAIL_TEST_REFRESH_TOKEN: \${{ secrets.GMAIL_TEST_REFRESH_TOKEN }}
+      GMAIL_TEST_DATABASE_URL: postgresql://nousduta:ephemeral-test-only@localhost:5432/nousduta_test
+    steps:
+      - name: Check out selected branch
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Verify dedicated test secrets are configured
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in \
+            GMAIL_TEST_ACCOUNT_EMAIL \
+            GMAIL_TEST_PROJECT_ID \
+            GMAIL_TEST_CLIENT_ID \
+            GMAIL_TEST_CLIENT_SECRET \
+            GMAIL_TEST_REDIRECT_URI \
+            GMAIL_TEST_REFRESH_TOKEN
+          do
+            if [[ -z "\${!name:-}" ]]; then
+              echo "::error::Missing required environment secret: $name"
+              exit 1
+            fi
+          done
+
+      - name: Install locked dependencies
+        run: npm ci --include=dev
+
+      - name: Run opt-in live Gmail integration
+        run: npm run test:gmail:live
+
+      - name: Upload privacy-safe test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gmail-live-report-\${{ github.run_id }}-\${{ github.run_attempt }}
+          path: test-results/gmail-live-report.json
+          if-no-files-found: ignore
+          retention-days: 14
