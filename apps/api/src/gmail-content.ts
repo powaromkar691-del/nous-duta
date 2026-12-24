@@ -14,13 +14,13 @@ function decodeQuotedPrintable(value: string): string {
   const input = Buffer.from(value, 'latin1');
   const output: number[] = [];
   for (let index = 0; index < input.length; index += 1) {
-    const current = input[index];
+    const current = input[index]!;
     if (current === 0x3d && (input[index + 1] === 0x0a || (input[index + 1] === 0x0d && input[index + 2] === 0x0a))) {
       index += input[index + 1] === 0x0d ? 2 : 1;
       continue;
     }
     if (current === 0x3d && index + 2 < input.length) {
-      const hex = String.fromCharCode(input[index + 1], input[index + 2]);
+      const hex = String.fromCharCode(input[index + 1]!, input[index + 2]!);
       if (/^[0-9a-f]{2}$/i.test(hex)) {
         output.push(Number.parseInt(hex, 16));
         index += 2;

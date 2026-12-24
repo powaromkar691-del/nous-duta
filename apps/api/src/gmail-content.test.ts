@@ -94,7 +94,7 @@ describe('Gmail content helpers', () => {
     expect(decodeBase64Url('%%%not-base64%%%')).toBe('');
     expect(decodeBase64Url('A')).toBe('');
     expect(extractBody(undefined)).toBe('');
-    expect(extractBody({ mimeType: 'multipart/mixed', parts: [undefined, {}, { mimeType: 'multipart/alternative', parts: [] }] })).toBe('');
+    expect(extractBody({ mimeType: 'multipart/mixed', parts: [{}, { mimeType: 'multipart/alternative', parts: [] }] })).toBe('');
     expect(extractBody({ mimeType: 'text/plain', body: { data: '%%%bad%%%' } })).toBe('');
   });
 
