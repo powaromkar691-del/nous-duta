@@ -104,7 +104,7 @@ describe('Gmail content helpers', () => {
       mimeType: 'text/plain',
       headers: [{ name: 'Content-Transfer-Encoding', value: 'quoted-printable' }],
       body: { data: quotedPrintable }
-    })).toBe('Café and tea\nwith a soft break');
+    })).toBe('Café and teawith a soft break');
   });
 
   it('excludes RFC 2231 filename* attachments even when disposition is inline', () => {
