@@ -9,7 +9,7 @@
     <a href="https://github.com/powaromkar691-del/nous-duta/actions/workflows/codeql.yml"><img src="https://github.com/powaromkar691-del/nous-duta/actions/workflows/codeql.yml/badge.svg" alt="CodeQL" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/powaromkar691-del/nous-duta?style=flat" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Node.js-24_LTS-43853d?logo=node.js&logoColor=white" alt="Node.js 24 LTS" />
-    <img src="https://img.shields.io/badge/TypeScript-5.x-3178c6?logo=typescript&logoColor=white" alt="TypeScript" />
+    <img src="https://img.shields.io/badge/TypeScript-7.x-3178c6?logo=typescript&logoColor=white" alt="TypeScript" />
     <img src="https://img.shields.io/badge/mailbox-Gmail_only-ea4335?logo=gmail&logoColor=white" alt="Gmail only" />
     <img src="https://img.shields.io/badge/policy-owner_opt_in_auto_send-18243c" alt="Owner opt-in automatic replies" />
   </p>
@@ -18,7 +18,10 @@
     <a href="#architecture">Architecture</a> ·
     <a href="#get-started">Get started</a> ·
     <a href="#self-hosting-on-render">Self-hosting</a> ·
-    <a href="#contributing">Contributing</a>
+    <a href="#contributing">Contributing</a> ·
+    <a href="docs/TESTING.md">Testing</a> ·
+    <a href="docs/RELEASING.md">Releasing</a> ·
+    <a href="https://github.com/powaromkar691-del/nous-duta/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22">Good first issues</a>
   </p>
 </div>
 

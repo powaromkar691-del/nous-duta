@@ -24,6 +24,46 @@ describe('Gmail content helpers', () => {
     })).toBe('Message body');
   });
 
+  it('walks nested multipart/alternative and prefers plain text over HTML', () => {
+    const plain = Buffer.from('Plain text wins').toString('base64url');
+    const html = Buffer.from('<p>HTML fallback</p>').toString('base64url');
+    expect(extractBody({
+      mimeType: 'multipart/mixed',
+      parts: [{
+        mimeType: 'multipart/alternative',
+        parts: [
+          { mimeType: 'text/html', body: { data: html } },
+          { mimeType: 'text/plain', body: { data: plain } }
+        ]
+      }]
+    })).toBe('Plain text wins');
+  });
+
+  it('uses sanitised HTML when a nested message has no plain-text part', () => {
+    const html = Buffer.from('<style>.hidden{display:none}</style><p>Hello &amp; welcome</p><script>ignore()</script><div>Next line<br>Second line</div>').toString('base64url');
+    expect(extractBody({
+      mimeType: 'multipart/related',
+      parts: [{
+        mimeType: 'multipart/alternative',
+        parts: [{ mimeType: 'text/html', body: { data: html } }]
+      }]
+    })).toBe('Hello & welcome\n Next line\nSecond line');
+  });
+
+  it('ignores inline and regular attachment parts even inside nested multiparts', () => {
+    const body = Buffer.from('Visible message text').toString('base64url');
+    const inline = Buffer.from('image metadata that is not body text').toString('base64url');
+    const attached = Buffer.from('attached notes that are not body text').toString('base64url');
+    expect(extractBody({
+      mimeType: 'multipart/related',
+      parts: [
+        { mimeType: 'text/plain', body: { data: body } },
+        { mimeType: 'text/plain', filename: 'inline-image.txt', headers: [{ name: 'Content-Disposition', value: 'inline' }], body: { data: inline } },
+        { mimeType: 'text/plain', headers: [{ name: 'Content-Disposition', value: 'attachment; filename="notes.txt"' }], body: { data: attached } }
+      ]
+    })).toBe('Visible message text');
+  });
+
   it('parses sender display name and email address', () => {
     expect(parseAddress('Omkar Powar <omkar@example.com>')).toEqual({ name: 'Omkar Powar', email: 'omkar@example.com' });
   });

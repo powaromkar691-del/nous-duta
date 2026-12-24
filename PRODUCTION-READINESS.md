@@ -8,6 +8,10 @@ This record deliberately separates source-code controls from live-service eviden
 - [x] Strict, non-mutating npm audit in CI.
 - [x] API and frontend TypeScript checks, unit tests, and production builds.
 - [x] PostgreSQL migration integration test against a disposable PostgreSQL service.
+- [x] Gmail History API fixture tests for paginated history, duplicate changed IDs, deleted messages, cursor checkpointing, initial scan pagination, and expired-history recovery.
+- [x] OAuth token persistence tests for same-mailbox refresh-token preservation and mailbox-change isolation.
+- [x] Mocked Chromium browser smoke tests for login, consent, draft approval, data export, deletion safeguards, and mobile navigation.
+- [x] Disposable PostgreSQL CI rehearsal for encryption-key rotation, old-key rejection, `pg_dump`, `pg_restore`, and decryptability after restore.
 - [x] CodeQL static analysis and Dependabot update workflows.
 - [x] Separate liveness (`/health`) and readiness (`/ready`) endpoints; readiness checks all five migrations.
 - [x] PostgreSQL operational indexes for pending analysis, Gmail labels, runs, drafts, and audit history.
