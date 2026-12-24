@@ -245,4 +245,25 @@ describe('Gmail mailbox synchronization fixtures', () => {
       ['fresh-history-id']
     );
   });
+  it.each([429, 500, 503])('preserves transient Gmail API errors (%s) without resetting the cursor', async (status) => {
+    const state: ConnectionState = {
+      history_id: 'valid-history-id',
+      initial_sync_complete: true,
+      full_sync_page_token: null,
+      sync_start_history_id: null,
+      sync_after_date: null
+    };
+    installConnectionState(state);
+    const gmail = makeGmail();
+    const providerError = { code: status };
+    gmail.users.history.list.mockRejectedValueOnce(providerError);
+    mockGetGmailClient.mockResolvedValue(gmail as never);
+
+    await expect(syncMailbox()).rejects.toBe(providerError);
+    expect(gmail.users.messages.list).not.toHaveBeenCalled();
+    expect(mockQuery.mock.calls.some(([sql]) => String(sql).includes('SET sync_start_history_id=$1'))).toBe(false);
+    expect(mockQuery.mock.calls.some(([sql]) => String(sql).includes('SET history_id=$1'))).toBe(false);
+    expect(mockFlushOAuthTokenWrites).toHaveBeenCalledOnce();
+  });
+
 });

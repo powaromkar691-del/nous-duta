@@ -89,4 +89,39 @@ describe('Gmail content helpers', () => {
     const encodedBody = (bodyPart ?? '').replace(/\r\n/g, '');
     expect(Buffer.from(encodedBody, 'base64').toString('utf8')).toBe('Thanks. नमस्ते');
   });
+  it('returns an empty body for absent branches and malformed base64url data', () => {
+    expect(decodeBase64Url(undefined)).toBe('');
+    expect(decodeBase64Url('%%%not-base64%%%')).toBe('');
+    expect(decodeBase64Url('A')).toBe('');
+    expect(extractBody(undefined)).toBe('');
+    expect(extractBody({ mimeType: 'multipart/mixed', parts: [undefined, {}, { mimeType: 'multipart/alternative', parts: [] }] })).toBe('');
+    expect(extractBody({ mimeType: 'text/plain', body: { data: '%%%bad%%%' } })).toBe('');
+  });
+
+  it('decodes quoted-printable UTF-8 bodies and soft line breaks', () => {
+    const quotedPrintable = Buffer.from('Caf=C3=A9=20and=20tea=\r\nwith=20a=20soft=20break').toString('base64url');
+    expect(extractBody({
+      mimeType: 'text/plain',
+      headers: [{ name: 'Content-Transfer-Encoding', value: 'quoted-printable' }],
+      body: { data: quotedPrintable }
+    })).toBe('Café and tea\nwith a soft break');
+  });
+
+  it('excludes RFC 2231 filename* attachments even when disposition is inline', () => {
+    const visible = Buffer.from('Visible body').toString('base64url');
+    const attachment = Buffer.from('Do not include this filename* payload').toString('base64url');
+    expect(extractBody({
+      mimeType: 'multipart/related',
+      parts: [
+        { mimeType: 'text/plain', body: { data: visible } },
+        { mimeType: 'text/plain', headers: [{ name: 'Content-Disposition', value: "inline; filename*=UTF-8''notes%20copy.txt" }], body: { data: attachment } }
+      ]
+    })).toBe('Visible body');
+  });
+
+  it('sanitises incomplete HTML and decodes named and numeric entities', () => {
+    const html = Buffer.from('<p>Launch &copy; &#x1F680; &mdash; &bogus;</p><script>not visible').toString('base64url');
+    expect(extractBody({ mimeType: 'text/html', body: { data: html } })).toBe('Launch © 🚀 — &bogus;');
+  });
+
 });
