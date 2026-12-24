@@ -94,7 +94,7 @@ function useDialogAccessibility(onCancel: () => void, busy: boolean) {
       if (event.shiftKey && (document.activeElement === firstElement || !dialog?.contains(document.activeElement))) {
         event.preventDefault();
         lastElement.focus();
-      } else if (!event.shiftKey && (document.activeElement === lastElement || !dialog.contains(document.activeElement))) {
+      } else if (!event.shiftKey && (document.activeElement === lastElement || !dialog?.contains(document.activeElement))) {
         event.preventDefault();
         firstElement.focus();
       }
