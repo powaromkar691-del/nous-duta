@@ -16,17 +16,15 @@ describe('live Gmail draft approval safety', () => {
     ], 'original-inbound')).toBe(false);
   });
 
-  it('rejects the source when the latest message is already sent', () => {
+  it('rejects the original source when Gmail marks it as sent', () => {
     expect(isLatestInboundMessage([
-      { id: 'original-inbound', internalDate: '100', labelIds: ['INBOX'] },
-      { id: 'sent-reply', internalDate: '200', labelIds: ['SENT'] }
+      { id: 'original-inbound', internalDate: '200', labelIds: ['SENT'] }
     ], 'original-inbound')).toBe(false);
   });
 
-  it('rejects a draft message as the source of a new reply', () => {
+  it('rejects the original source when Gmail marks it as a draft', () => {
     expect(isLatestInboundMessage([
-      { id: 'original-inbound', internalDate: '100', labelIds: ['INBOX'] },
-      { id: 'gmail-draft', internalDate: '200', labelIds: ['DRAFT'] }
+      { id: 'original-inbound', internalDate: '200', labelIds: ['DRAFT'] }
     ], 'original-inbound')).toBe(false);
   });
 
