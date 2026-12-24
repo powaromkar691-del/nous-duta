@@ -7,14 +7,13 @@ This roadmap describes possible work, not a promise that every feature will ship
 - [x] Gmail sync fixtures for pagination, history cursor expiry and deletion recovery.
 - [x] Mocked browser smoke tests for login, consent, draft approval, export, deletion safeguards and mobile navigation.
 - [ ] Live Gmail OAuth lifecycle checks: refresh-token refresh, reconnect, revocation and provider errors.
-- [ ] Extend browser coverage to additional workspace flows and accessibility checks ([issue #14](https://github.com/powaromkar691-del/nous-duta/issues/14)).
-- [ ] Add live Gmail API integration tests using a dedicated test mailbox ([issue #15](https://github.com/powaromkar691-del/nous-duta/issues/15)).
-- [ ] Add MIME fixtures for malformed boundaries and unusual encodings ([good first issue #16](https://github.com/powaromkar691-del/nous-duta/issues/16)).
+- [x] Extend mocked browser coverage to workspace filters, pagination, activity retries, automatic-reply validation, consent revocation, accessibility and reduced-motion checks ([issue #14](https://github.com/powaromkar691-del/nous-duta/issues/14)).
+- [x] Add an explicit opt-in live Gmail integration harness for a dedicated test mailbox and isolated PostgreSQL database; provider-backed execution remains an external acceptance gate ([issue #15](https://github.com/powaromkar691-del/nous-duta/issues/15)).
+- [x] Add MIME fixtures for empty/missing multipart branches, malformed Base64URL, quoted-printable UTF-8, incomplete HTML and RFC 2231 attachment filenames ([good first issue #16](https://github.com/powaromkar691-del/nous-duta/issues/16)).
 - [ ] Metrics for provider latency, quota errors, retry backlog, dead-letter count, and scheduled-run duration.
 - [ ] Configurable mailbox data retention policy with explicit user control.
 - [ ] Backup/restore automation selected by the deployment operator.
 - [ ] Expand Gmail MIME parser edge-case fixtures for nested multipart and inline attachments ([good first issue #13](https://github.com/powaromkar691-del/nous-duta/issues/13)).
-- [ ] Better accessibility and keyboard navigation across the dashboard.
 
 ## Later exploration
 

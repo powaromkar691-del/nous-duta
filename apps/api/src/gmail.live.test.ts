@@ -16,6 +16,7 @@ describe.skipIf(!enabled)('dedicated live Gmail integration', () => {
   let accountEmail = '';
   let refreshToken = '';
   let runId = '';
+  let identityVerified = false;
 
   beforeAll(async () => {
     const required = [
@@ -59,8 +60,9 @@ describe.skipIf(!enabled)('dedicated live Gmail integration', () => {
     const profile = await gmail.users.getProfile({ userId: 'me' });
     const actualEmail = (profile.data.emailAddress ?? '').toLowerCase();
     if (!actualEmail || actualEmail !== accountEmail) {
-      throw new Error('The OAuth token does not belong to GMAIL_TEST_ACCOUNT_EMAIL. No Gmail data was changed.');
+      throw new Error('The OAuth token does not belong to GMAIL_TEST_ACCOUNT_EMAIL. No Gmail data was changed and its token will not be revoked.');
     }
+    identityVerified = true;
     baselineHistoryId = profile.data.historyId ?? '';
     if (!baselineHistoryId) throw new Error('Gmail did not return a starting history cursor.');
 
@@ -135,7 +137,7 @@ describe.skipIf(!enabled)('dedicated live Gmail integration', () => {
       await database.query("DELETE FROM oauth_connections WHERE id='primary'").catch(() => undefined);
       await database.query('DELETE FROM audit_logs').catch(() => undefined);
     }
-    if (oauth && refreshToken) await oauth.revokeToken(refreshToken).catch(() => undefined);
+    if (oauth && refreshToken && identityVerified) await oauth.revokeToken(refreshToken).catch(() => undefined);
     if (database) await database.closeDatabase().catch(() => undefined);
   }, 60_000);
 });

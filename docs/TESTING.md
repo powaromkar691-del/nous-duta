@@ -31,10 +31,11 @@ Never use a production database or a personal mailbox for automated tests.
 | Analysis retries | Bounded backoff and dead-letter threshold tests |
 | Automatic-reply policy | Owner opt-in, consent, recipient, category, freshness, confidence and quota policy tests |
 | Encryption | AES-256-GCM envelope round-trip, nonce uniqueness and invalid-ciphertext/key handling |
-| Gmail content | MIME body extraction, nested multipart/alternative and multipart/related parsing, HTML sanitisation, attachment exclusion, base64url decoding, address parsing, bounce handling and reply construction |
-| Gmail sync | Multi-page History API cursor handling, changed-ID deduplication, deleted-message removal, initial scan pagination and expired-history full-sync recovery |
+| Gmail content | MIME body extraction, empty/missing multipart branches, malformed Base64URL, nested multipart parsing, HTML sanitisation/entities, attachment exclusion including RFC 2231 filenames, quoted-printable decoding, address parsing, bounce handling and reply construction |
+| Gmail sync | Multi-page History API cursor handling, changed-ID deduplication, deleted-message removal, initial scan pagination, expired-history full-sync recovery, and 429/500/503 provider-error propagation without cursor reset |
 | OAuth persistence | Existing refresh-token preservation on same-mailbox reconnect, no token carry-over when mailbox identity changes, and requested-scope contract |
 | Database schema and recovery | GitHub Actions applies all five SQL migrations, checks required tables/columns, rehearses key rotation with disposable keys and verifies `pg_dump`/`pg_restore` against a second ephemeral PostgreSQL 16 database |
+| Browser and accessibility | Mocked Chromium coverage for email search/category/priority filters, pagination, detail failures, analysis retries, automatic-reply validation, consent revocation, landmarks, modal focus/Escape handling, reduced motion and mobile keyboard navigation |
 | Build quality | GitHub Actions runs locked install, high-severity npm audit, API/web TypeScript checks, unit tests, production builds and mocked Chromium browser smoke tests |
 | Static analysis | CodeQL workflow scans JavaScript/TypeScript; Dependabot proposes dependency updates |
 
@@ -72,11 +73,45 @@ The tests intercept the HTTP API and use synthetic data. They validate browser/U
 
 The following scoped issues are open for contributors:
 
-- [Extend browser coverage to more workspace flows and accessibility checks](https://github.com/powaromkar691-del/nous-duta/issues/14).
 - [Add live-provider Gmail integration tests with a dedicated test mailbox](https://github.com/powaromkar691-del/nous-duta/issues/15).
-- [Add MIME fixtures for malformed boundaries and unusual encodings — good first issue](https://github.com/powaromkar691-del/nous-duta/issues/16).
 
 These issues are invitations for independent contributions, not evidence that the work or external adoption has already happened.
+
+
+## Opt-in live Gmail integration test
+
+The repository includes an explicitly opt-in live test harness for an isolated Gmail account. It is excluded from ordinary pull-request CI and never sends email. The suite checks that the OAuth token belongs to the declared dedicated account, verifies the application's offline OAuth authorization URL contract and refresh-token persistence, creates two uniquely named synthetic Gmail Drafts, synchronizes their History API events, deletes one of those Drafts, verifies the deletion reaches the local test database, and then cleans up its fixtures and attempts to revoke the test refresh token.
+
+The runner refuses to continue without the two dedicated-account/project attestations and a PostgreSQL database whose name contains `test`, `testing`, or `sandbox`. It also rejects reuse of the configured application database or configured application OAuth client when those values are present in the environment. The test database must be empty except for schema migrations. The runner generates a disposable encryption key/session secret and writes a privacy-safe report containing hashed account/project identifiers rather than email addresses, OAuth tokens or other secrets.
+
+Configure these variables in an isolated shell or secret manager only:
+
+- `GMAIL_LIVE_TESTS=1`
+- `GMAIL_TEST_DEDICATED_ACCOUNT=YES`
+- `GMAIL_TEST_DEDICATED_PROJECT=YES`
+- `GMAIL_TEST_ACCOUNT_EMAIL` — the dedicated synthetic Gmail test mailbox.
+- `GMAIL_TEST_PROJECT_ID` — the separate Google Cloud project ID.
+- `GMAIL_TEST_CLIENT_ID`, `GMAIL_TEST_CLIENT_SECRET`, and `GMAIL_TEST_REDIRECT_URI` — the OAuth client registered in that project.
+- `GMAIL_TEST_REFRESH_TOKEN` — refresh token authorized only for the Gmail scopes used by NousDūta.
+- `GMAIL_TEST_DATABASE_URL` — disposable PostgreSQL URL with a database name containing `test`, `testing`, or `sandbox`.
+
+Run on macOS/Linux:
+
+```bash
+npm ci
+npm run test:gmail:live
+```
+
+Run in Windows PowerShell after setting the same variables in the current shell:
+
+```powershell
+npm ci
+npm run test:gmail:live
+```
+
+The runner applies migrations only to the explicitly supplied test database. Keep automatic sending disabled. The test suite calls Gmail Draft create/delete APIs only; it does not call `messages.send`, does not invoke OpenAI, and does not use the production Render database. The refresh token is revoked during cleanup after the connected mailbox identity has been verified; a new token is needed for another test run. A result file may be written to the ignored `test-results/gmail-live-report.json`.
+
+This is a live provider test harness, not evidence of a completed live-provider acceptance run. It does not automate Google's interactive consent screen, prove restricted-scope verification approval, validate OpenAI, or replace a full hosted OAuth callback acceptance test. History pagination, cursor expiry and 429/500/503 error handling remain deterministically covered by mocked unit tests because those conditions should not be forced against a live mailbox.
 
 ## Disposable database recovery rehearsal
 

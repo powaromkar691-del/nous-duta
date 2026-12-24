@@ -53,8 +53,8 @@ function initials(value?: string | null) {
 function Badge({ children, tone = 'neutral' }: { children: ReactNode; tone?: string }) {
   return <span className={`badge badge-${tone}`}>{children}</span>;
 }
-function Button({ children, onClick, variant = 'primary', disabled = false, className = '', title }: { children: ReactNode; onClick?: () => void; variant?: 'primary' | 'secondary' | 'ghost' | 'danger'; disabled?: boolean; className?: string; title?: string }) {
-  return <button type="button" className={`button button-${variant} ${className}`} disabled={disabled} onClick={onClick} title={title}>{children}</button>;
+function Button({ children, onClick, variant = 'primary', disabled = false, className = '', title, ariaLabel }: { children: ReactNode; onClick?: () => void; variant?: 'primary' | 'secondary' | 'ghost' | 'danger'; disabled?: boolean; className?: string; title?: string; ariaLabel?: string }) {
+  return <button type="button" className={`button button-${variant} ${className}`} disabled={disabled} onClick={onClick} title={title} aria-label={ariaLabel}>{children}</button>;
 }
 
 function useDialogAccessibility(onCancel: () => void, busy: boolean) {
@@ -635,7 +635,7 @@ function ActivityView({ runs, activity, failedEmails, onRetryAnalysis, busy }: {
         <div><strong>{email.subject}</strong><span>{email.from_email || email.from_name || 'Unknown sender'} · {email.analysis_attempts ?? 0} attempts</span>
           {email.last_analysis_error && <small>{email.last_analysis_error}</small>}
         </div>
-        <Button variant="secondary" onClick={() => void onRetryAnalysis(email.gmail_message_id)} disabled={busy} title={`Retry analysis for ${email.subject}`}>Retry analysis <RefreshCw size={14} /></Button>
+        <Button variant="secondary" onClick={() => void onRetryAnalysis(email.gmail_message_id)} disabled={busy} title={`Retry analysis for ${email.subject}`} ariaLabel={`Retry analysis for ${email.subject}`}>Retry analysis <RefreshCw size={14} /></Button>
       </div>)}
     </div> : <div className="empty-inline" role="status">No failed analyses require a retry.</div>}
     <div className="section-head"><div><h2>Scheduled and manual runs</h2><p>Each run records what it processed and whether it completed.</p></div></div>

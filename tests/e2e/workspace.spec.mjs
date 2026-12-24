@@ -348,7 +348,7 @@ test('searches, filters and paginates the email workspace', async ({ page }) => 
   await expect(page.getByRole('button', { name: /Message 101 page marker/ })).toBeVisible();
   await expect(page.getByText('1 matching', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Clear filters' }).click();
-  await expect(page.getByRole('button', { name: /Message 1$/ })).toBeVisible();
+  await expect(page.getByText('Message 1', { exact: true })).toBeVisible();
 });
 
 test('recovers from a transient message-detail error and retries failed analysis', async ({ page }) => {
