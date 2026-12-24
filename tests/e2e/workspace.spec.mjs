@@ -476,9 +476,11 @@ test('exposes workspace landmarks, a skip link, dialog focus containment and red
   await expect(dialog).toBeVisible();
   const firstLink = dialog.getByRole('link', { name: 'Read the NousDūta privacy notice' });
   const accept = dialog.getByRole('button', { name: 'Accept and continue' });
+  const cancel = dialog.getByRole('button', { name: 'Cancel' });
   await expect(firstLink).toBeFocused();
+  await expect(accept).toBeDisabled();
   await page.keyboard.press('Shift+Tab');
-  await expect(accept).toBeFocused();
+  await expect(cancel).toBeFocused();
 
   const animationDuration = await dialog.evaluate((element) => getComputedStyle(element).animationDuration);
   expect(Number.parseFloat(animationDuration)).toBeLessThan(0.001);
