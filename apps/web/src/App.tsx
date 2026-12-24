@@ -432,10 +432,10 @@ export default function App() {
   return <div className="app-shell">
     <a className="skip-link" href="#main-content">Skip to content</a>
     {mobileNav && <button className="sidebar-backdrop" type="button" aria-label="Close navigation menu" onClick={() => setMobileNav(false)} />}
-    <aside ref={sidebarRef} id="workspace-sidebar" className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`} aria-label="Workspace navigation" tabIndex={-1}>
+    <aside ref={sidebarRef} id="workspace-sidebar" className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`} aria-label="Workspace sidebar" tabIndex={-1}>
       <div className="brand"><div className="brand-mark"><Sparkles size={19} /></div><div><strong>NousDūta</strong><span>PERSONAL AGENT</span></div><button className="icon-button sidebar-close" type="button" aria-label="Close navigation" onClick={() => setMobileNav(false)}><X size={18} /></button></div>
       <div className="workspace-label">WORKSPACE</div>
-      <nav className="side-nav">{nav.map((item) => {
+      <nav className="side-nav" aria-label="Workspace navigation">{nav.map((item) => {
         const Icon = item.icon;
         return <button key={item.id} type="button" aria-current={view === item.id ? 'page' : undefined} onClick={() => { setView(item.id); setMobileNav(false); }} className={`nav-link ${view === item.id ? 'active' : ''}`}>
           <Icon size={18} strokeWidth={1.8} aria-hidden="true" /><span>{item.label}</span>{item.id === 'drafts' && drafts.filter((d) => d.status === 'pending').length > 0 && <i aria-label={`${drafts.filter((d) => d.status === 'pending').length} pending drafts`}>{drafts.filter((d) => d.status === 'pending').length}</i>}

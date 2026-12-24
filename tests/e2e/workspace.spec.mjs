@@ -312,7 +312,7 @@ test('mobile navigation traps keyboard focus and restores the menu button after 
   await page.setViewportSize({ width: 390, height: 844 });
 
   const menu = page.getByRole('button', { name: 'Open navigation menu' });
-  const close = page.getByRole('button', { name: 'Close navigation' });
+  const close = page.getByRole('button', { name: 'Close navigation', exact: true });
   const signOut = page.getByRole('button', { name: 'Sign out' });
   await menu.click();
   await expect(menu).toHaveAttribute('aria-expanded', 'true');
@@ -337,7 +337,7 @@ test('searches, filters and paginates the email workspace', async ({ page }) => 
   await signIn(page);
   await page.getByRole('button', { name: 'Email intelligence' }).click();
 
-  await expect(page.getByText('100 loaded', { exact: false })).toBeVisible();
+  await expect(page.getByText('100 loaded', { exact: false }).first()).toBeVisible();
   await expect(page.getByRole('button', { name: /Message 101 page marker/ })).toHaveCount(0);
   await page.getByRole('button', { name: 'Load older messages' }).click();
   await expect(page.getByRole('button', { name: /Message 101 page marker/ })).toBeVisible();
@@ -409,12 +409,13 @@ test('validates automatic reply recipients, category selection, daily cap and ex
   await expect(save).toBeDisabled();
 
   await recipients.fill('controlled-test-recipient@example.test');
-  await page.getByLabel('Personal').uncheck();
-  await page.getByLabel('Work').uncheck();
-  await page.getByLabel('Academic').uncheck();
+  const categoryOptions = page.locator('.automation-category-list');
+  await categoryOptions.getByRole('checkbox', { name: 'Personal' }).uncheck();
+  await categoryOptions.getByRole('checkbox', { name: 'Work' }).uncheck();
+  await categoryOptions.getByRole('checkbox', { name: 'Academic' }).uncheck();
   await expect(save).toBeDisabled();
 
-  await page.getByLabel('Work').check();
+  await categoryOptions.getByRole('checkbox', { name: 'Work' }).check();
   await page.getByRole('spinbutton', { name: 'Maximum automatic sends per rolling 24 hours' }).fill('3');
   await page.getByRole('textbox', { name: 'Type ENABLE_AUTO_SEND to confirm' }).fill('ENABLE_AUTO_SEND');
   await expect(save).toBeEnabled();
