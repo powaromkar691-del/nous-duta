@@ -12,7 +12,7 @@
   "dependencies": {
     "@skeletonlabs/skeleton": "^5.0.7",
     "@skeletonlabs/skeleton-react": "^5.0.7",
-    "lucide-react": "^1.94.0",
+    "lucide-react": "^1.96.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
